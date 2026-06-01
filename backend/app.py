@@ -9,33 +9,29 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
-from typing import Optional
 from pathlib import Path
 
-import google.generativeai as genai
-from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, FileResponse
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from pydantic import BaseModel, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
+from typing import Optional
 
-from .auth import get_current_user, router as auth_router
-from .database import SessionLocal, init_db
-from .logger import logger
-from .ml_context import ensure_sklearn_model, ml_context_paragraph
-from .models import Analysis, Goal
+import google.generativeai as genai# type: ignore
+from dotenv import load_dotenv# type: ignore
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware# type: ignore
+from fastapi.responses import FileResponse# type: ignore
+from fastapi.staticfiles import StaticFiles# type: ignore
+from jose import JWTError, jwt# type: ignore
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session# type: ignore
+
+from .auth import ALGORITHM, SECRET_KEY, get_current_user, router as auth_router
+from .database import get_db, init_db
+from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
+from .models import Analysis, Goal, User
 from .submission_csv import append_analyze_submission
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _BACKEND_DIR = Path(__file__).resolve().parent
+_FRONTEND_DIR = PROJECT_ROOT / "frontend"
 # Gizli anahtarlar (TextEdit bazen local.env.rtf kaydeder — o çalışmaz, düz metin gerekir)
 # override=True: terminalde boş GEMINI_API_KEY export edilmişse dosyadaki değer yine de okunur
 for _p in (
@@ -128,88 +124,7 @@ def _build_prompt(
             }}"""
 
 
-def _build_learning_path_prompt(
-    ortalamalar: dict[str, int],
-    rutinler: RutinlerIn,
-    ml_extra: str | None,
-) -> str:
-    extra = f"\nEk bağlam: {ml_extra}\n" if ml_extra else ""
-    return f"""
-            Sen uzman bir eğitim koçusun. Aşağıdaki öğrenci profili için 4 haftalık kişiselleştirilmiş öğrenme yolu hazırla.
-
-            Ders ortalamaları:
-            Matematik: {ortalamalar["mat"]}/100
-            Fizik: {ortalamalar["fiz"]}/100
-            Kimya: {ortalamalar["kim"]}/100
-
-            Günlük rutin:
-            Uyku: {rutinler.uyku} saat
-            Ders Çalışma: {rutinler.calisma} saat
-            {extra}
-            ÖNEMLİ KURALLAR:
-            - Zayıf derslere daha fazla saat ayır, güçlü dersleri korumaya yönelik plan yap.
-            - Her hafta 3 ders için ayrı görev listesi oluştur (haftada 5-7 görev gibi).
-            - Görevler somut olsun: "Türev konu tekrarı + 20 soru çöz" gibi. "Çalış" yetmez.
-            - Haftalık toplam çalışma saatini öğrencinin günlük çalışma saatine uygun hesapla.
-            - Her hafta için ayrıca kısa bir motivasyon notu ekle.
-
-            Sadece şu JSON formatını döndür, başka metin yazma. JSON içinde "..." kullanma:
-            {{
-                "ozet": "Genel strateji 2-3 cümle",
-                "haftalikToplamSaat": 21,
-                "haftalar": [
-                    {{
-                        "hafta": 1,
-                        "odak": "Bu hafta hangi derse ağırlık verilecek",
-                        "gorevler": {{
-                            "matematik": ["Görev 1", "Görev 2", "Görev 3"],
-                            "fizik": ["Görev 1", "Görev 2"],
-                            "kimya": ["Görev 1", "Görev 2"]
-                        }},
-                        "motivasyon": "Kısa motivasyon notu"
-                    }},
-                    {{
-                        "hafta": 2,
-                        "odak": "...",
-                        "gorevler": {{ "matematik": [...], "fizik": [...], "kimya": [...] }},
-                        "motivasyon": "..."
-                    }},
-                    {{
-                        "hafta": 3,
-                        "odak": "...",
-                        "gorevler": {{ "matematik": [...], "fizik": [...], "kimya": [...] }},
-                        "motivasyon": "..."
-                    }},
-                    {{
-                        "hafta": 4,
-                        "odak": "...",
-                        "gorevler": {{ "matematik": [...], "fizik": [...], "kimya": [...] }},
-                        "motivasyon": "..."
-                    }}
-                ]
-            }}"""
-
-
-def _gemini_generate(model, prompt: str, max_retries: int = 3) -> str:
-    for attempt in range(max_retries):
-        try:
-            response = model.generate_content(prompt)
-            return _gemini_text_raw(response)
-        except Exception as e:
-            msg = str(e)
-            if "429" in msg:
-                import re as _re
-                m = _re.search(r"retry_delay\s*\{\s*seconds:\s*(\d+)", msg)
-                wait = int(m.group(1)) if m else 15
-                wait = min(wait, 60)
-                if attempt < max_retries - 1:
-                    time.sleep(wait + 2)
-                    continue
-            raise
-    raise RuntimeError("Gemini yanıt vermedi")
-
-
-def _gemini_text_raw(response) -> str:
+def _gemini_text(response) -> str:
     try:
         return response.text or ""
     except ValueError:
@@ -226,7 +141,11 @@ def _parse_ai_json(text: str) -> dict:
     return json.loads(t)
 
 
+_cached_gemini_model: str | None = None
+
+
 def _pick_model_name() -> str:
+    global _cached_gemini_model
     key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if not key:
         raise HTTPException(
@@ -238,55 +157,57 @@ def _pick_model_name() -> str:
             ),
         )
     genai.configure(api_key=key)
-    return "models/gemini-2.5-flash"
+    if _cached_gemini_model:
+        return _cached_gemini_model
+    for m in genai.list_models():
+        methods = getattr(m, "supported_generation_methods", None) or []
+        name = (m.name or "").lower()
+        if "generatecontent" in [x.lower() for x in methods] and "gemini" in name:
+            _cached_gemini_model = m.name
+            return m.name
+    raise HTTPException(status_code=503, detail="Uygun Gemini modeli bulunamadı")
 
-
-_allowed_origins = [
-    o.strip()
-    for o in os.environ.get("ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",")
-    if o.strip()
-]
-
-limiter = Limiter(key_func=get_remote_address)
 
 app = FastAPI(title="EduAI Backend", version="1.0.0")
-app.state.limiter = limiter
-app.add_middleware(SlowAPIMiddleware)
 init_db()
 app.include_router(auth_router)
 
-@app.exception_handler(RateLimitExceeded)
-async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-    logger.warning(f"Rate limit aşıldı: {request.client.host} → {request.url.path}")
-    return JSONResponse(status_code=429, content={"detail": "Çok fazla istek gönderildi. Lütfen bekleyin."})
 
-@app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    if exc.status_code == 404 and not request.url.path.startswith("/api") and not request.url.path.startswith("/auth"):
-        return FileResponse(PROJECT_ROOT / "404.html", status_code=404)
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    if isinstance(exc, HTTPException):
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-    logger.error(f"Beklenmeyen hata: {request.url.path} → {exc!r}")
-    return JSONResponse(status_code=500, content={"detail": "Sunucu hatası oluştu. Lütfen tekrar deneyin."})
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    start = time.time()
-    response = await call_next(request)
-    duration = round((time.time() - start) * 1000)
-    logger.info(f"{request.method} {request.url.path} → {response.status_code} ({duration}ms) [{request.client.host}]")
-    return response
-
+def get_optional_user(
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """Token varsa kullanıcıyı döndür; yoksa/geçersizse None (analiz yine de çalışsın)."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1]
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        email = payload.get("sub")
+    except JWTError:
+        return None
+    if not email:
+        return None
+    return db.query(User).filter(User.email == email).first()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_allowed_origins,
+    allow_origins=["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    """HTML/JS/CSS'i tarayıcı önbelleğe almasın — değişiklikler hemen görünür."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".js", ".css")) or path in ("/login", "/reset"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
 
 
 @app.get("/api/health")
@@ -296,8 +217,11 @@ def health():
 
 
 @app.post("/api/analyze")
-@limiter.limit("10/minute")
-def analyze(request: Request, body: AnalyzeRequest, current_user=Depends(get_current_user)):
+def analyze(
+    body: AnalyzeRequest,
+    user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
     for ders, vals in (
         ("mat", body.notlar.mat),
         ("fiz", body.notlar.fiz),
@@ -340,10 +264,11 @@ def analyze(request: Request, body: AnalyzeRequest, current_user=Depends(get_cur
     model_name = _pick_model_name()
     model = genai.GenerativeModel(model_name)
     try:
-        raw = _gemini_generate(model, prompt)
+        response = model.generate_content(prompt)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
 
+    raw = _gemini_text(response).strip()
     if not raw:
         raise HTTPException(status_code=502, detail="Gemini boş yanıt döndü")
 
@@ -362,23 +287,23 @@ def analyze(request: Request, body: AnalyzeRequest, current_user=Depends(get_cur
         body.rutinler.uyku,
     )
 
-    genel_ort = (ortalamalar["mat"] + ortalamalar["fiz"] + ortalamalar["kim"]) // 3
-    try:
-        db = SessionLocal()
-        db.add(Analysis(
-            user_id=current_user.id,
-            mat_avg=ortalamalar["mat"],
-            fiz_avg=ortalamalar["fiz"],
-            kim_avg=ortalamalar["kim"],
-            genel_ort=genel_ort,
-            uyku=body.rutinler.uyku,
-            calisma=body.rutinler.calisma,
-            ai_json=json.dumps(ai, ensure_ascii=False),
-        ))
-        db.commit()
-        db.close()
-    except Exception:
-        pass
+    # Giriş yapmış kullanıcı için analizi Raporlar'da göstermek üzere kaydet
+    if user is not None:
+        genel_ort = int(round((ortalamalar["mat"] + ortalamalar["fiz"] + ortalamalar["kim"]) / 3))
+        try:
+            db.add(Analysis(
+                user_id=user.id,
+                mat_avg=ortalamalar["mat"],
+                fiz_avg=ortalamalar["fiz"],
+                kim_avg=ortalamalar["kim"],
+                genel_ort=genel_ort,
+                uyku=body.rutinler.uyku,
+                calisma=body.rutinler.calisma,
+                ai_json=json.dumps(ai, ensure_ascii=False),
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()
 
     return {
         "ai": ai,
@@ -389,162 +314,176 @@ def analyze(request: Request, body: AnalyzeRequest, current_user=Depends(get_cur
     }
 
 
-@app.get("/api/analytics")
-def analytics(current_user=Depends(get_current_user)):
-    db = SessionLocal()
-    rows = (
-        db.query(Analysis)
-        .filter(Analysis.user_id == current_user.id)
-        .order_by(Analysis.created_at.asc())
-        .all()
-    )
-    db.close()
-    return {
-        "analyses": [
-            {
-                "id": r.id,
-                "mat": r.mat_avg,
-                "fiz": r.fiz_avg,
-                "kim": r.kim_avg,
-                "genel": r.genel_ort,
-                "uyku": r.uyku,
-                "calisma": r.calisma,
-                "tarih": r.created_at.strftime("%d.%m.%Y %H:%M") if r.created_at else "",
-                "ai": json.loads(r.ai_json) if r.ai_json else None,
-            }
-            for r in rows
-        ]
-    }
-
-
-class GoalIn(BaseModel):
-    baslik: str
-    aciklama: str = ""
-
-class GoalPatch(BaseModel):
-    tamamlandi: Optional[int] = None
-    baslik: Optional[str] = None
-    aciklama: Optional[str] = None
-
-@app.get("/api/goals")
-def get_goals(current_user=Depends(get_current_user)):
-    db = SessionLocal()
-    rows = db.query(Goal).filter(Goal.user_id == current_user.id).order_by(Goal.created_at.desc()).all()
-    db.close()
-    return {"goals": [{"id": r.id, "baslik": r.baslik, "aciklama": r.aciklama, "tamamlandi": r.tamamlandi, "tarih": r.created_at.strftime("%d.%m.%Y") if r.created_at else ""} for r in rows]}
-
-@app.post("/api/goals", status_code=201)
-def create_goal(body: GoalIn, current_user=Depends(get_current_user)):
-    if not body.baslik.strip():
-        raise HTTPException(status_code=400, detail="Başlık boş olamaz")
-    db = SessionLocal()
-    goal = Goal(user_id=current_user.id, baslik=body.baslik.strip(), aciklama=body.aciklama.strip())
-    db.add(goal)
-    db.commit()
-    db.refresh(goal)
-    result = {"id": goal.id, "baslik": goal.baslik, "aciklama": goal.aciklama, "tamamlandi": goal.tamamlandi, "tarih": goal.created_at.strftime("%d.%m.%Y") if goal.created_at else ""}
-    db.close()
-    return result
-
-@app.patch("/api/goals/{goal_id}")
-def update_goal(goal_id: int, body: GoalPatch, current_user=Depends(get_current_user)):
-    db = SessionLocal()
-    goal = db.query(Goal).filter(Goal.id == goal_id, Goal.user_id == current_user.id).first()
-    if not goal:
-        db.close()
-        raise HTTPException(status_code=404, detail="Hedef bulunamadı")
-    if body.tamamlandi is not None:
-        goal.tamamlandi = body.tamamlandi
-    if body.baslik is not None:
-        goal.baslik = body.baslik.strip()
-    if body.aciklama is not None:
-        goal.aciklama = body.aciklama.strip()
-    db.commit()
-    db.close()
-    return {"ok": True}
-
-@app.delete("/api/goals/{goal_id}")
-def delete_goal(goal_id: int, current_user=Depends(get_current_user)):
-    db = SessionLocal()
-    goal = db.query(Goal).filter(Goal.id == goal_id, Goal.user_id == current_user.id).first()
-    if not goal:
-        db.close()
-        raise HTTPException(status_code=404, detail="Hedef bulunamadı")
-    db.delete(goal)
-    db.commit()
-    db.close()
-    return {"ok": True}
-
-
 @app.post("/api/learning-path")
-def learning_path(body: AnalyzeRequest, current_user=Depends(get_current_user)):
-    for ders, vals in (
-        ("mat", body.notlar.mat),
-        ("fiz", body.notlar.fiz),
-        ("kim", body.notlar.kim),
-    ):
-        for v in vals:
-            if v < 0 or v > 100:
-                raise HTTPException(status_code=400, detail=f"{ders} notları 0–100 aralığında olmalı")
-
+def learning_path(body: AnalyzeRequest):
     ortalamalar = {
         "mat": _avg(body.notlar.mat),
         "fiz": _avg(body.notlar.fiz),
         "kim": _avg(body.notlar.kim),
     }
-    try:
-        ensure_sklearn_model(PROJECT_ROOT)
-    except Exception:
-        pass
+    n, r, o = body.notlar, body.rutinler, ortalamalar
+    prompt = f"""
+Sen bir eğitim koçusun. Öğrenci bilgileri:
+Matematik ortalaması: {o["mat"]}, Fizik ortalaması: {o["fiz"]}, Kimya ortalaması: {o["kim"]}
+Günlük uyku: {r.uyku} saat, Günlük ders çalışma: {r.calisma} saat
 
-    ml_extra, _ = ml_context_paragraph(
-        PROJECT_ROOT,
-        ortalamalar["mat"],
-        ortalamalar["fiz"],
-        ortalamalar["kim"],
-        body.rutinler.calisma,
-        body.rutinler.uyku,
-    )
-
-    prompt = _build_learning_path_prompt(ortalamalar, body.rutinler, ml_extra)
+Bu öğrenci için 4 haftalık kişisel öğrenme yolu oluştur.
+Sadece aşağıdaki JSON formatını döndür, başka hiçbir şey yazma:
+{{
+  "ozet": "Kısa genel değerlendirme (2-3 cümle)",
+  "haftalikToplamSaat": <haftalık toplam çalışma saati sayısı>,
+  "haftalar": [
+    {{
+      "hafta": 1,
+      "odak": "Bu haftanın odak konusu",
+      "gorevler": {{
+        "matematik": ["Görev 1", "Görev 2"],
+        "fizik": ["Görev 1", "Görev 2"],
+        "kimya": ["Görev 1", "Görev 2"]
+      }},
+      "motivasyon": "Motivasyon cümlesi"
+    }}
+  ]
+}}
+"""
     model_name = _pick_model_name()
     model = genai.GenerativeModel(model_name)
     try:
-        raw = _gemini_generate(model, prompt)
+        response = model.generate_content(prompt)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
 
+    raw = _gemini_text(response).strip()
     if not raw:
         raise HTTPException(status_code=502, detail="Gemini boş yanıt döndü")
 
     try:
         plan = _parse_ai_json(raw)
     except json.JSONDecodeError as e:
-        raise HTTPException(
-            status_code=502,
-            detail="Öğrenme yolu JSON olarak çözülemedi; tekrar deneyin.",
-        ) from e
+        raise HTTPException(status_code=502, detail="Model yanıtı JSON olarak çözülemedi; tekrar deneyin.") from e
 
-    return {"plan": plan, "ortalamalar": ortalamalar, "user": current_user.email}
+    return {"plan": plan}
 
 
-# Arayüzü buradan aç: CSV güncellenince Live Server sayfayı yenilemez (http://127.0.0.1:8000/)
+@app.get("/api/analytics")
+def analytics(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = (
+        db.query(Analysis)
+        .filter(Analysis.user_id == user.id)
+        .order_by(Analysis.created_at.asc())
+        .all()
+    )
+    analyses = []
+    for r in rows:
+        ai = None
+        if r.ai_json:
+            try:
+                ai = json.loads(r.ai_json)
+            except (json.JSONDecodeError, TypeError):
+                ai = None
+        analyses.append({
+            "id": r.id,
+            "tarih": r.created_at.strftime("%d.%m.%Y %H:%M") if r.created_at else "",
+            "mat": r.mat_avg,
+            "fiz": r.fiz_avg,
+            "kim": r.kim_avg,
+            "genel": r.genel_ort,
+            "uyku": r.uyku,
+            "calisma": r.calisma,
+            "ai": ai,
+        })
+    return {"analyses": analyses}
+
+
+# ── HEDEFLER ──────────────────────────────────────────
+class GoalCreate(BaseModel):
+    baslik: str
+    aciklama: str = ""
+
+
+class GoalUpdate(BaseModel):
+    tamamlandi: int = Field(..., ge=0, le=1)
+
+
+def _goal_dict(g: Goal) -> dict:
+    return {
+        "id": g.id,
+        "baslik": g.baslik,
+        "aciklama": g.aciklama or "",
+        "tamamlandi": g.tamamlandi,
+        "tarih": g.created_at.strftime("%d.%m.%Y") if g.created_at else "",
+    }
+
+
+@app.get("/api/goals")
+def list_goals(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = (
+        db.query(Goal)
+        .filter(Goal.user_id == user.id)
+        .order_by(Goal.tamamlandi.asc(), Goal.created_at.desc())
+        .all()
+    )
+    return {"goals": [_goal_dict(g) for g in rows]}
+
+
+@app.post("/api/goals", status_code=201)
+def create_goal(body: GoalCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    baslik = body.baslik.strip()
+    if not baslik:
+        raise HTTPException(status_code=400, detail="Hedef başlığı boş olamaz")
+    goal = Goal(user_id=user.id, baslik=baslik, aciklama=body.aciklama.strip())
+    db.add(goal)
+    db.commit()
+    db.refresh(goal)
+    return _goal_dict(goal)
+
+
+@app.patch("/api/goals/{goal_id}")
+def update_goal(goal_id: int, body: GoalUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    goal = db.query(Goal).filter(Goal.id == goal_id, Goal.user_id == user.id).first()
+    if not goal:
+        raise HTTPException(status_code=404, detail="Hedef bulunamadı")
+    goal.tamamlandi = body.tamamlandi
+    db.commit()
+    db.refresh(goal)
+    return _goal_dict(goal)
+
+
+@app.delete("/api/goals/{goal_id}")
+def delete_goal(goal_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    goal = db.query(Goal).filter(Goal.id == goal_id, Goal.user_id == user.id).first()
+    if not goal:
+        raise HTTPException(status_code=404, detail="Hedef bulunamadı")
+    db.delete(goal)
+    db.commit()
+    return {"ok": True}
+
+
 @app.get("/")
 def serve_index():
-    return FileResponse(PROJECT_ROOT / "index.html")
+    f = _FRONTEND_DIR / "index.html"
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "index.html")
 
 
 @app.get("/login")
+@app.get("/login.html")
 def serve_login():
-    return FileResponse(PROJECT_ROOT / "login.html")
+    f = _FRONTEND_DIR / "login.html"
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "login.html")
+
 
 @app.get("/reset")
+@app.get("/reset.html")
 def serve_reset():
-    return FileResponse(PROJECT_ROOT / "reset.html")
+    f = _FRONTEND_DIR / "reset.html"
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "reset.html")
+
 
 @app.get("/style.css")
 def serve_css():
-    return FileResponse(PROJECT_ROOT / "style.css")
+    f = _FRONTEND_DIR / "style.css"
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "style.css")
 
 
-app.mount("/js", StaticFiles(directory=str(PROJECT_ROOT / "js")), name="js")
+_js_dir = _FRONTEND_DIR / "js" if (_FRONTEND_DIR / "js").exists() else PROJECT_ROOT / "js"
+app.mount("/js", StaticFiles(directory=str(_js_dir)), name="js")

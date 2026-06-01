@@ -1,7 +1,6 @@
 import os
 from datetime import datetime, timedelta
 from typing import Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -13,9 +12,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .email_utils import send_reset_email
-from .logger import logger
-from .models import PasswordResetToken, User
+from .models import User
 
 SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "eduai-fallback-key-set-in-env")
 ALGORITHM = "HS256"
@@ -37,12 +34,16 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+def _truncate_password(password: str) -> str:
+    return password.encode("utf-8")[:72].decode("utf-8", errors="ignore")
+
+
 def _hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    return pwd_context.hash(_truncate_password(password))
 
 
 def _verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    return pwd_context.verify(_truncate_password(plain), hashed)
 
 
 def _create_token(email: str) -> str:
@@ -133,73 +134,27 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 
-@router.post("/forgot-password")
-@limiter.limit("3/minute")
-def forgot_password(request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == body.email).first()
-    # Kullanıcı yoksa bile aynı yanıtı dön (email sızıntısını önle)
-    if not user:
-        return {"ok": True, "message": "Eğer bu e-posta kayıtlıysa sıfırlama bağlantısı gönderildi."}
-
-    # Eski token'ları geçersiz kıl
-    db.query(PasswordResetToken).filter(
-        PasswordResetToken.user_id == user.id,
-        PasswordResetToken.used == 0,
-    ).update({"used": 1})
-
-    token = str(uuid4())
-    expires = datetime.utcnow() + timedelta(hours=1)
-    db.add(PasswordResetToken(user_id=user.id, token=token, expires_at=expires))
-    db.commit()
-
-    base_url = str(request.base_url).rstrip("/")
-    reset_url = f"{base_url}/reset?token={token}"
-
-    smtp_configured = bool(os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASSWORD", "").strip())
-
-    if smtp_configured:
-        try:
-            send_reset_email(user.email, reset_url)
-        except Exception as e:
-            logger.error(f"Şifre sıfırlama e-postası gönderilemedi ({user.email}): {e}")
-            raise HTTPException(
-                status_code=500,
-                detail="E-posta gönderilemedi. local.env dosyasında SMTP_USER ve SMTP_PASSWORD tanımlı mı kontrol edin.",
-            )
-        return {"ok": True, "message": "Sıfırlama bağlantısı e-posta adresinize gönderildi."}
-    else:
-        # Demo modu: SMTP ayarlanmamış, bağlantıyı direkt döndür
-        logger.info(f"[DEMO] Şifre sıfırlama bağlantısı: {reset_url}")
-        return {"ok": True, "demo": True, "reset_url": reset_url, "message": "SMTP ayarlı değil — bağlantı aşağıda gösterildi."}
+@router.post("/check-email")
+@limiter.limit("10/minute")
+def check_email(request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    exists = db.query(User).filter(User.email == body.email).first() is not None
+    return {"exists": exists}
 
 
-class ResetPasswordRequest(BaseModel):
-    token: str
+class DirectResetRequest(BaseModel):
+    email: EmailStr
     new_password: str
 
 
-@router.post("/reset-password")
+@router.post("/reset-password-direct")
 @limiter.limit("5/minute")
-def reset_password(request: Request, body: ResetPasswordRequest, db: Session = Depends(get_db)):
-    token_row = db.query(PasswordResetToken).filter(
-        PasswordResetToken.token == body.token,
-        PasswordResetToken.used == 0,
-    ).first()
-
-    if not token_row:
-        raise HTTPException(status_code=400, detail="Geçersiz veya kullanılmış bağlantı")
-
-    expires = token_row.expires_at
-    expires_naive = expires.replace(tzinfo=None) if expires.tzinfo else expires
-    if datetime.utcnow() > expires_naive:
-        raise HTTPException(status_code=400, detail="Bağlantı süresi dolmuş. Yeni sıfırlama talep edin.")
-
+def reset_password_direct(request: Request, body: DirectResetRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == body.email).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="Bu e-posta ile kayıtlı kullanıcı bulunamadı")
     if len(body.new_password) < 6:
         raise HTTPException(status_code=400, detail="Şifre en az 6 karakter olmalı")
-
-    user = db.query(User).filter(User.id == token_row.user_id).first()
     user.password_hash = _hash_password(body.new_password)
-    token_row.used = 1
+    db.add(user)
     db.commit()
-
     return {"ok": True, "message": "Şifreniz başarıyla güncellendi. Giriş yapabilirsiniz."}

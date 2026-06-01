@@ -288,11 +288,19 @@
 
             btn.innerText = "Analiz Ediliyor...";
 
-            const response = await fetch(`${API_BASE}/api/analyze`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify({ notlar, rutinler })
-            });
+            const _ctrl = new AbortController();
+            const _tid = setTimeout(() => _ctrl.abort(), 90000);
+            let response;
+            try {
+                response = await fetch(`${API_BASE}/api/analyze`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...authHeaders() },
+                    body: JSON.stringify({ notlar, rutinler }),
+                    signal: _ctrl.signal
+                });
+            } finally {
+                clearTimeout(_tid);
+            }
 
             if (!response.ok) {
                 let msg = `Sunucu hatası (${response.status})`;
@@ -412,7 +420,10 @@
             window._lastInput = { notlar, rutinler };
 
         } catch (error) {
-            alert("İşlem sırasında bir hata oluştu:\n" + error.message);
+            const msg = error.name === "AbortError"
+                ? "Sunucu 90 saniyede yanıt vermedi. Lütfen tekrar deneyin."
+                : "İşlem sırasında bir hata oluştu:\n" + error.message;
+            alert(msg);
         } finally {
             btn.disabled = false;
             btn.innerText = "Tekrar Analiz Et";
@@ -483,11 +494,33 @@
         modalTitle.style.color = "#6d28d9";
         modalDot.style.backgroundColor = "#8b5cf6";
         modalBody.innerHTML = `
-            ${plan.ozet ? `<div style="padding:12px;background:#f3e8ff;border:1px solid #d8b4fe;border-radius:10px;margin-bottom:14px;font-size:13px;color:#6d28d9;line-height:1.5;">${plan.ozet}</div>` : ""}
-            ${plan.haftalikToplamSaat ? `<div style="font-size:12px;color:#5f5e5a;margin-bottom:14px;">Haftalık toplam çalışma: <b>${plan.haftalikToplamSaat} saat</b></div>` : ""}
-            ${haftalarHtml}
+            <div id="learningPathContent">
+                ${plan.ozet ? `<div style="padding:12px;background:#f3e8ff;border:1px solid #d8b4fe;border-radius:10px;margin-bottom:14px;font-size:13px;color:#6d28d9;line-height:1.5;">${plan.ozet}</div>` : ""}
+                ${plan.haftalikToplamSaat ? `<div style="font-size:12px;color:#5f5e5a;margin-bottom:14px;">Haftalık toplam çalışma: <b>${plan.haftalikToplamSaat} saat</b></div>` : ""}
+                ${haftalarHtml}
+            </div>
+            <button id="learningPathPdfBtn" style="margin-top:8px;width:100%;background:#6d28d9;color:#fff;border:none;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;">📄 PDF İndir</button>
         `;
         modal.classList.add('show');
+
+        const lpPdfBtn = document.getElementById('learningPathPdfBtn');
+        lpPdfBtn.addEventListener('click', () => {
+            const target = document.getElementById('learningPathContent');
+            const opt = {
+                margin:      0.4,
+                filename:    'EduAI_Ogrenme_Yolum.pdf',
+                image:       { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2 },
+                jsPDF:       { unit: 'in', format: 'a4', orientation: 'portrait' }
+            };
+            const original = lpPdfBtn.innerText;
+            lpPdfBtn.disabled = true;
+            lpPdfBtn.innerText = "İndiriliyor...";
+            html2pdf().set(opt).from(target).save().then(() => {
+                lpPdfBtn.disabled = false;
+                lpPdfBtn.innerText = original;
+            });
+        });
     }
 
     document.getElementById('pdfBtn').addEventListener('click', () => {

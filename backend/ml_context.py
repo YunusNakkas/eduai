@@ -4,12 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import joblib
+import joblib# type: ignore
 import numpy as np
-import pandas as pd
-from sklearn.cluster import KMeans
+import pandas as pd# type: ignore
+from sklearn.cluster import KMeans# type: ignore
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler# type: ignore
 
 FEATURE_COLS = ["math score", "physical score", "chemical score", "study_hours", "sleep_hours"]
 CSV_PATH = "StudentsPerformance_Extended.csv"
@@ -57,7 +57,7 @@ def ensure_sklearn_model(project_root: Path) -> None:
     df = pd.read_csv(extended_path)
     X = df[FEATURE_COLS]
     
-    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.ensemble import RandomForestClassifier# type: ignore
     # Etiket (y) oluşumu: Not ortalamasına göre 5 dilim 0-4
     ortalama = df[["math score", "physical score", "chemical score"]].mean(axis=1)
     y = pd.qcut(ortalama, q=5, labels=False, duplicates="drop").astype(int)

@@ -1,0 +1,19 @@
+EduAI Model Sınıflandırma Raporu
+=============================================
+F1 Macro (Temiz %80/%20 split): %94.19
+CV Ortalaması (5-fold):          %89.47
+Test Seti: 210 örnek (%20)
+NOT: Model üretimde tüm veriyle eğitilir;
+     bu rapordaki skor bağımsız değerlendirme içindir.
+
+              precision    recall  f1-score   support
+
+    Seviye 0       1.00      0.98      0.99        44
+    Seviye 1       0.95      1.00      0.98        40
+    Seviye 2       0.87      0.91      0.89        44
+    Seviye 3       0.92      0.82      0.87        40
+    Seviye 4       0.98      1.00      0.99        42
+
+    accuracy                           0.94       210
+   macro avg       0.94      0.94      0.94       210
+weighted avg       0.94      0.94      0.94       210

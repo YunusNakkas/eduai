@@ -192,6 +192,8 @@ body{
 .modal-body {
   padding: 16px 20px;
   overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* ── MOBİL UYUMLULUK ────────────────────────────────── */

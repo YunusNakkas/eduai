@@ -95,9 +95,9 @@ body{
 <script>
   const API_BASE = window.location.port === "8000" || window.location.port === "" ? "" : "http://127.0.0.1:8000";
   const params = new URLSearchParams(window.location.search);
-  const token = params.get("token");
+  const email = params.get("email");
 
-  if (!token) {
+  if (!email) {
     document.getElementById("panelForm").style.display = "none";
     document.getElementById("panelInvalid").style.display = "block";
   }
@@ -117,15 +117,15 @@ body{
 
     btn.disabled = true; btn.innerText = "Güncelleniyor...";
     try {
-      const res  = await fetch(`${API_BASE}/auth/reset-password`, {
+      const res  = await fetch(`${API_BASE}/auth/reset-password-direct`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, new_password: newPass })
+        body: JSON.stringify({ email, new_password: newPass })
       });
       const data = await res.json();
       if (!res.ok) {
         msgEl.innerText = data.detail || "Bir hata oluştu.";
-        if (res.status === 400 && data.detail && data.detail.includes("Geçersiz")) {
+        if (res.status === 400 && data.detail && data.detail.includes("bulunamadı")) {
           document.getElementById("panelForm").style.display = "none";
           document.getElementById("panelInvalid").style.display = "block";
         }

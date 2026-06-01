@@ -23,7 +23,7 @@ The backend auto-discovers the Gemini key from (in order):
 
 Both files must be plain text (not `.rtf`). Use TextEdit → Format → Make Plain Text on macOS.
 
-**Warning:** `students_performance_starter.py` still has a hardcoded API key at line 11 — do not commit it.
+**Note:** `students_performance_starter.py` reads the key from `GEMINI_API_KEY` env (line 10) — no hardcoded key. `local.env` and `gemini_api_key.txt` are gitignored; never commit them.
 
 ## ML Model
 
@@ -59,10 +59,13 @@ pip install -r backend/requirements.txt
 
 ## Tests
 
+All tests live under `tests/` at project root. Run from project root:
+
 ```bash
-python model_test_f1.py   # Cross-validation F1 report for the sklearn model
-python test_round.py      # Ad-hoc round/scoring tests
-python -m pytest backend/test_performance.py  # Backend performance tests
+python tests/model_test_f1.py                 # F1 report for the sklearn model
+python tests/test_round.py                    # Ad-hoc round/scoring tests
+python -m pytest tests/test_performance.py    # Backend performance tests
+python -m pytest tests/test_suite.py -v       # Full backend test suite
 ```
 
 ## Key Files

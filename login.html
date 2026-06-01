@@ -94,14 +94,13 @@ body{
   <!-- Şifremi Unuttum Formu -->
   <div id="panelForgot" style="display:none;">
     <h2 class="title">Şifremi Unuttum</h2>
-    <p style="font-size:13px;color:#888780;margin-bottom:20px;">Kayıtlı e-posta adresinizi girin, sıfırlama bağlantısı gönderelim.</p>
+    <p style="font-size:13px;color:#888780;margin-bottom:20px;">Kayıtlı e-posta adresinizi girin, ardından yeni şifrenizi belirleyin.</p>
     <div class="field">
       <label>E-posta</label>
       <input id="forgotEmail" type="email" placeholder="ornek@mail.com" autocomplete="email"/>
     </div>
     <div id="forgotMsg" class="error"></div>
-    <a id="forgotDemoLink" href="#" style="display:none;font-size:11px;color:#1D9E75;word-break:break-all;margin-bottom:10px;display:none;"></a>
-    <button id="forgotBtn" class="btn">Sıfırlama Bağlantısı Gönder</button>
+    <button id="forgotBtn" class="btn">Devam Et</button>
     <p class="switch" style="margin-top:16px;"><a href="#" id="goLoginFromForgot">← Giriş sayfasına dön</a></p>
   </div>
 </div>
@@ -185,29 +184,22 @@ body{
     const msgEl = document.getElementById("forgotMsg");
     const btn   = document.getElementById("forgotBtn");
     msgEl.className = "error"; msgEl.innerText = ""; msgEl.style.color = "";
-    const demoEl = document.getElementById("forgotDemoLink");
-    demoEl.style.display = "none";
     if (!email) { msgEl.innerText = "E-posta adresinizi girin."; return; }
-    btn.disabled = true; btn.innerText = "Gönderiliyor...";
+    btn.disabled = true; btn.innerText = "Kontrol ediliyor...";
     try {
-      const res  = await fetch(`${API_BASE}/auth/forgot-password`, {
+      const res  = await fetch(`${API_BASE}/auth/check-email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email })
       });
       const data = await res.json();
-      if (!res.ok) { msgEl.innerText = data.detail || "Bir hata oluştu."; return; }
-      msgEl.style.color = "#1D9E75";
-      if (data.demo && data.reset_url) {
-        msgEl.innerText = "SMTP ayarlı değil. Aşağıdaki bağlantıyı kullan:";
-        demoEl.href = data.reset_url;
-        demoEl.innerText = data.reset_url;
-        demoEl.style.display = "block";
-      } else {
-        msgEl.innerText = data.message || "Sıfırlama bağlantısı gönderildi.";
+      if (!res.ok) { msgEl.innerText = data.detail || "Bir hata oluştu."; btn.disabled = false; btn.innerText = "Devam Et"; return; }
+      if (!data.exists) {
+        msgEl.innerText = "Bu e-posta ile kayıtlı bir hesap bulunamadı.";
+        btn.disabled = false; btn.innerText = "Devam Et"; return;
       }
-      btn.innerText = "Gönderildi ✓";
-    } catch { msgEl.style.color = ""; msgEl.innerText = "Sunucuya bağlanılamadı."; btn.disabled = false; btn.innerText = "Sıfırlama Bağlantısı Gönder"; }
+      window.location.href = `/reset?email=${encodeURIComponent(email)}`;
+    } catch { msgEl.innerText = "Sunucuya bağlanılamadı."; btn.disabled = false; btn.innerText = "Devam Et"; }
   });
 
   // Enter tuşu

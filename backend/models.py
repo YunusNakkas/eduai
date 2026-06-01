@@ -38,14 +38,3 @@ class Analysis(Base):
     calisma = Column(Float, nullable=False)
     ai_json = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-
-class PasswordResetToken(Base):
-    __tablename__ = "password_reset_tokens"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    token = Column(String, unique=True, nullable=False, index=True)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
-    used = Column(Integer, default=0)  # 0=hayır, 1=evet
-    created_at = Column(DateTime(timezone=True), server_default=func.now())

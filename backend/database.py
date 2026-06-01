@@ -1,5 +1,5 @@
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine# type: ignore
 from sqlalchemy.ext.declarative import declarative_base  # type: ignore
 from sqlalchemy.orm import sessionmaker
 from pathlib import Path
@@ -25,5 +25,5 @@ def get_db():
 
 
 def init_db():
-    from backend.models import Analysis, Goal, User  # noqa: F401
+    from backend.models import Analysis, Goal, User  # noqa: F401# type: ignore
     Base.metadata.create_all(bind=engine)

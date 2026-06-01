@@ -1,0 +1,37 @@
+{
+  "/api/health": {
+    "mean_ms": 1.0,
+    "min_ms": 0.64,
+    "max_ms": 3.74,
+    "p95_ms": 2.43,
+    "method": "GET"
+  },
+  "/": {
+    "mean_ms": 1.05,
+    "min_ms": 1.0,
+    "max_ms": 1.22,
+    "p95_ms": 1.16,
+    "method": "GET"
+  },
+  "/login": {
+    "mean_ms": 1.04,
+    "min_ms": 1.0,
+    "max_ms": 1.12,
+    "p95_ms": 1.1,
+    "method": "GET"
+  },
+  "/api/analyze": {
+    "mean_ms": 39.6,
+    "min_ms": 37.47,
+    "max_ms": 42.2,
+    "p95_ms": 41.67,
+    "method": "POST"
+  },
+  "/api/learning-path": {
+    "mean_ms": 0.97,
+    "min_ms": 0.85,
+    "max_ms": 1.44,
+    "p95_ms": 1.22,
+    "method": "POST"
+  }
+}

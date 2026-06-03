@@ -80,7 +80,8 @@ def _send_welcome_email(email: str) -> None:
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str
-    code: str
+    # Şema-opsiyonel; gerçek zorunluluk sunucuda _verify_otp ile sağlanır (boş kod → 400)
+    code: str = ""
 
 
 class RequestRegisterCodeRequest(BaseModel):
@@ -241,7 +242,7 @@ def request_password_code(request: Request, current_user: User = Depends(get_cur
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
-    code: str
+    code: str = ""  # sunucuda _verify_otp ile zorunlu
 
 
 @router.post("/change-password")
@@ -306,7 +307,7 @@ def request_reset_code(request: Request, body: RequestResetCodeRequest, db: Sess
 class DirectResetRequest(BaseModel):
     email: EmailStr
     new_password: str
-    code: str
+    code: str = ""  # sunucuda _verify_otp ile zorunlu
 
 
 @router.post("/reset-password-direct")

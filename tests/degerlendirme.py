@@ -95,6 +95,15 @@ def _istemci_hazirla():
         from backend.auth import limiter
         limiter.enabled = False
 
+        # Testte e-posta OTP doğrulamasını atla + GERÇEK mail gönderimini sustur
+        # (kalıcı rebind — client return edilince yaşar)
+        import backend.auth as _auth_mod
+        _auth_mod._verify_otp = lambda *a, **k: True
+        _auth_mod.send_email = lambda *a, **k: None
+        # Analizde gerçek Groq yerine mock'lu Gemini yolunu kullan
+        import backend.app as _app_mod
+        _app_mod.use_groq = lambda: False
+
         from backend.app import app
         app.dependency_overrides[get_db] = _db
 

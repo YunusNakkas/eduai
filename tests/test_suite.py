@@ -113,6 +113,7 @@ def client():
 
     with patch("backend.app.genai.GenerativeModel") as mock_model_cls, \
          patch("backend.app._pick_model_name", return_value="models/gemini-1.5-flash"), \
+         patch("backend.app.use_groq", return_value=False), \
          patch("backend.app.genai.configure"):
         instance = MagicMock()
         instance.generate_content.side_effect = fake_generate

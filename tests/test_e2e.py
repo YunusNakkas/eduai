@@ -92,6 +92,9 @@ def e2e_client():
     with patch("backend.app.genai.GenerativeModel") as MockModel, \
          patch("backend.app._pick_model_name", return_value="models/gemini-1.5-flash"), \
          patch("backend.app.genai.configure"), \
+         patch("backend.auth._verify_otp", return_value=True), \
+         patch("backend.auth.send_email", return_value=None), \
+         patch("backend.app.use_groq", return_value=False), \
          patch("backend.submission_csv.append_analyze_submission", return_value=True):
 
         instance = MagicMock()

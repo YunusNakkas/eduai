@@ -82,6 +82,11 @@ body{
       <label>E-posta</label>
       <input id="regEmail" type="email" placeholder="ornek@mail.com" autocomplete="email"/>
     </div>
+    <button id="sendRegCodeBtn" class="btn" style="background:#fff;color:#1D9E75;border:1px solid #9fe1cb;margin-bottom:16px;">📧 E-postama doğrulama kodu gönder</button>
+    <div class="field">
+      <label>Doğrulama Kodu</label>
+      <input id="regCode" type="text" inputmode="numeric" maxlength="6" placeholder="E-postana gelen 6 haneli kod" style="letter-spacing:3px;"/>
+    </div>
     <div class="field">
       <label>Şifre</label>
       <input id="regPassword" type="password" placeholder="En az 6 karakter" autocomplete="new-password"/>
@@ -157,19 +162,43 @@ body{
     finally { btn.disabled = false; btn.innerText = "Giriş Yap"; }
   });
 
+  document.getElementById("sendRegCodeBtn").addEventListener("click", async () => {
+    const email = document.getElementById("regEmail").value.trim();
+    const errEl = document.getElementById("regError");
+    const btn   = document.getElementById("sendRegCodeBtn");
+    errEl.style.color = ""; errEl.innerText = "";
+    if (!email) { errEl.innerText = "Önce e-posta adresini girin."; return; }
+    btn.disabled = true; btn.innerText = "Gönderiliyor...";
+    try {
+      const res  = await fetch(`${API_BASE}/auth/request-register-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { errEl.innerText = data.detail || "Kod gönderilemedi."; return; }
+      errEl.style.color = "#1D9E75";
+      errEl.innerText = "Kod e-postana gönderildi (5 dk geçerli).";
+      document.getElementById("regCode").focus();
+    } catch { errEl.innerText = "Sunucuya bağlanılamadı."; }
+    finally { btn.disabled = false; btn.innerText = "📧 E-postama doğrulama kodu gönder"; }
+  });
+
   document.getElementById("registerBtn").addEventListener("click", async () => {
     const email    = document.getElementById("regEmail").value.trim();
+    const code     = document.getElementById("regCode").value.trim();
     const password = document.getElementById("regPassword").value;
     const errEl    = document.getElementById("regError");
     const btn      = document.getElementById("registerBtn");
-    errEl.innerText = "";
+    errEl.style.color = ""; errEl.innerText = "";
     if (!email || !password) { errEl.innerText = "E-posta ve şifre zorunlu."; return; }
+    if (!code) { errEl.innerText = "Önce e-postana gelen kodu girin."; return; }
     btn.disabled = true; btn.innerText = "Kaydediliyor...";
     try {
       const res  = await fetch(`${API_BASE}/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, code })
       });
       const data = await res.json();
       if (!res.ok) { errEl.innerText = data.detail || "Kayıt başarısız."; return; }

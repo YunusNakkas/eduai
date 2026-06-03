@@ -766,6 +766,30 @@
         window.location.replace('/login');
     });
 
+    document.getElementById('deleteAccountBtn').addEventListener('click', async () => {
+        if (!confirm('Hesabın ve tüm verilerin (hedefler, analizler) kalıcı olarak silinecek. Emin misin?')) return;
+        const btn = document.getElementById('deleteAccountBtn');
+        btn.disabled = true; btn.innerText = 'Siliniyor...';
+        try {
+            const res = await fetch(`${API_BASE}/auth/account`, {
+                method: 'DELETE',
+                headers: authHeaders()
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                alert(data.detail || 'Hesap silinemedi.');
+                btn.disabled = false; btn.innerText = 'Hesabımı Sil';
+                return;
+            }
+            clearToken();
+            alert('Hesabın silindi.');
+            window.location.replace('/login');
+        } catch {
+            alert('Sunucuya bağlanılamadı.');
+            btn.disabled = false; btn.innerText = 'Hesabımı Sil';
+        }
+    });
+
     // Ad soyad kaydet
     document.getElementById('profileSaveBtn').addEventListener('click', async () => {
         const ad = document.getElementById('profileAd').value.trim();

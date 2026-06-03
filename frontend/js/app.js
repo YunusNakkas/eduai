@@ -373,6 +373,15 @@
             document.getElementById('ui-fiz-trend').innerText = trFiz;
             document.getElementById('ui-kim-trend').innerText = trKim;
 
+            // React island'a (Akademik Özet) veriyi gönder
+            window.dispatchEvent(new CustomEvent('eduai:analiz', { detail: {
+                genelOrt,
+                guclu: { isim: guclu.isim, ort: guclu.ort, color: guclu.color },
+                zayif: { isim: zayif.isim, ort: zayif.ort, color: zayif.color },
+                ortalamalar,
+                rutinler
+            }}));
+
             // GÜNCELLENEN KISIM: Ders isimleri sabit, AI yanıtı temizlenerek ekleniyor.
             // AI bazen "Matematik - Güçlü" diyebilir, replace ile baştaki tekrarı engelliyoruz.
             let matOzet = (aiSonuc.matematikDurum || aiSonuc.matematikBaslik || "").replace(/Matematik\s*[-—:]\s*/i, '');

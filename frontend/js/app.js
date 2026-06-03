@@ -426,7 +426,15 @@
             alan.style.pointerEvents = "auto";
             document.getElementById('pdfBtn').style.display = "block";
             document.getElementById('pathBtn').style.display = "block";
+            document.getElementById('mailBtn').style.display = "block";
             window._lastInput = { notlar, rutinler };
+            // Mail butonu için son rapor verisini sakla
+            window._lastReport = {
+                genel_ort: genelOrt,
+                guclu: guclu.isim,
+                zayif: zayif.isim,
+                ai: aiSonuc
+            };
 
         } catch (error) {
             const msg = error.name === "AbortError"
@@ -436,6 +444,31 @@
         } finally {
             btn.disabled = false;
             btn.innerText = "Tekrar Analiz Et";
+        }
+    });
+
+    document.getElementById('mailBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('mailBtn');
+        if (!window._lastReport) { alert("Önce analiz yapın."); return; }
+        const original = btn.innerText;
+        btn.disabled = true;
+        btn.innerText = "Gönderiliyor...";
+        try {
+            const res = await fetch(`${API_BASE}/api/send-report`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", ...authHeaders() },
+                body: JSON.stringify(window._lastReport)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || "Mail gönderilemedi.");
+            btn.innerText = "✓ Gönderildi";
+            alert(`Rapor mailin ${data.to} adresine gönderildi.`);
+        } catch (err) {
+            btn.innerText = original;
+            alert("Mail gönderilemedi:\n" + err.message);
+        } finally {
+            btn.disabled = false;
+            setTimeout(() => { btn.innerText = original; }, 3000);
         }
     });
 

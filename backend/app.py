@@ -6,6 +6,7 @@ Ayarlar: proje kökünde local.env veya gemini_api_key.txt (TextEdit: Biçim →
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from typing import Optional
 import google.generativeai as genai# type: ignore
 from dotenv import load_dotenv# type: ignore
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.concurrency import run_in_threadpool# type: ignore
 from fastapi.middleware.cors import CORSMiddleware# type: ignore
 from fastapi.responses import FileResponse# type: ignore
 from fastapi.staticfiles import StaticFiles# type: ignore
@@ -24,6 +26,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session# type: ignore
 
 from .auth import ALGORITHM, SECRET_KEY, get_current_user, router as auth_router
+from .email_sender import EmailConfigError, EmailSendError, send_report_email
+from .llm import LLMError, groq_generate, use_groq
 from .database import get_db, init_db
 from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
 from .models import Analysis, Goal, User
@@ -159,13 +163,59 @@ def _pick_model_name() -> str:
     genai.configure(api_key=key)
     if _cached_gemini_model:
         return _cached_gemini_model
+
+    # local.env: GEMINI_MODEL=gemini-2.0-flash ile elle sabitlenebilir
+    override = (os.environ.get("GEMINI_MODEL") or "").strip()
+    if override:
+        _cached_gemini_model = override if override.startswith("models/") else f"models/{override}"
+        return _cached_gemini_model
+
+    # generateContent destekleyen tüm gemini modellerini topla
+    available = []
     for m in genai.list_models():
-        methods = getattr(m, "supported_generation_methods", None) or []
-        name = (m.name or "").lower()
-        if "generatecontent" in [x.lower() for x in methods] and "gemini" in name:
-            _cached_gemini_model = m.name
-            return m.name
+        methods = [x.lower() for x in (getattr(m, "supported_generation_methods", None) or [])]
+        if "generatecontent" in methods and "gemini" in (m.name or "").lower():
+            available.append(m.name)
+
+    # Ücretsiz katmanda çalışan modelleri TERCİH et; 2.5-* faturalandırma ister (403).
+    for pref in ("gemini-2.0-flash-001", "gemini-2.0-flash", "gemini-2.0-flash-lite",
+                 "gemini-1.5-flash", "gemini-1.5-flash-latest"):
+        for name in available:
+            # 2.5'i atla — ücretsiz katmanda PERMISSION_DENIED
+            if "2.5" in name:
+                continue
+            if pref in name:
+                _cached_gemini_model = name
+                return name
+
+    # Tercih eşleşmediyse 2.5 olmayan ilk modele düş
+    for name in available:
+        if "2.5" not in name:
+            _cached_gemini_model = name
+            return name
+
     raise HTTPException(status_code=503, detail="Uygun Gemini modeli bulunamadı")
+
+
+def _generate_raw(prompt: str) -> tuple[str, str]:
+    """Seçili sağlayıcıdan ham metin üretir. (ham_metin, model_etiketi) döner.
+
+    Groq (use_groq) varsa onu, yoksa Gemini'yi kullanır. Hataları HTTPException'a çevirir.
+    """
+    if use_groq():
+        try:
+            raw, model_name = groq_generate(prompt)
+        except LLMError as e:
+            raise HTTPException(status_code=502, detail=f"Groq hatası: {e!s}") from e
+        return raw.strip(), model_name
+
+    model_name = _pick_model_name()
+    model = genai.GenerativeModel(model_name)
+    try:
+        response = model.generate_content(prompt)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
+    return _gemini_text(response).strip(), model_name
 
 
 app = FastAPI(title="EduAI Backend", version="1.0.0")
@@ -261,16 +311,9 @@ def analyze(
         )
     prompt = _build_prompt(body.notlar, body.rutinler, ortalamalar, ml_extra)
 
-    model_name = _pick_model_name()
-    model = genai.GenerativeModel(model_name)
-    try:
-        response = model.generate_content(prompt)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
-
-    raw = _gemini_text(response).strip()
+    raw, model_name = _generate_raw(prompt)
     if not raw:
-        raise HTTPException(status_code=502, detail="Gemini boş yanıt döndü")
+        raise HTTPException(status_code=502, detail="Model boş yanıt döndü")
 
     try:
         ai = _parse_ai_json(raw)
@@ -346,16 +389,9 @@ Sadece aşağıdaki JSON formatını döndür, başka hiçbir şey yazma:
   ]
 }}
 """
-    model_name = _pick_model_name()
-    model = genai.GenerativeModel(model_name)
-    try:
-        response = model.generate_content(prompt)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
-
-    raw = _gemini_text(response).strip()
+    raw, model_name = _generate_raw(prompt)
     if not raw:
-        raise HTTPException(status_code=502, detail="Gemini boş yanıt döndü")
+        raise HTTPException(status_code=502, detail="Model boş yanıt döndü")
 
     try:
         plan = _parse_ai_json(raw)
@@ -457,6 +493,107 @@ def delete_goal(goal_id: int, user: User = Depends(get_current_user), db: Sessio
     db.delete(goal)
     db.commit()
     return {"ok": True}
+
+
+# --- Rapor Maili (Gmail SMTP) -------------------------------------------------
+# /api/analyze'dan tamamen ayrı endpoint: butona basınca tetiklenir, kendi kısa
+# timeout'u var (email_sender.SMTP_TIMEOUT) ve threadpool'da çalışır; SMTP takılsa
+# bile analiz akışı veya event loop etkilenmez.
+
+class ReportEmailRequest(BaseModel):
+    genel_ort: int = Field(..., ge=0, le=100)
+    guclu: str = ""
+    zayif: str = ""
+    ai: dict
+
+
+# (anahtar öneki, başlık) — ai JSON şeması: matematikDurum / matematikTavsiyeler ...
+_REPORT_SECTIONS = [
+    ("matematik", "Matematik"),
+    ("fizik", "Fizik"),
+    ("kimya", "Kimya"),
+    ("uyku", "Uyku Düzeni"),
+    ("calisma", "Ders Çalışma"),
+]
+
+
+def _build_report_text(body: "ReportEmailRequest") -> str:
+    lines = ["EduAI — Akademik Tavsiye Raporu", "",
+             f"Genel ortalama: {body.genel_ort}/100"]
+    if body.guclu:
+        lines.append(f"En güçlü: {body.guclu}")
+    if body.zayif:
+        lines.append(f"Gelişmeli: {body.zayif}")
+    lines.append("")
+    for key, title in _REPORT_SECTIONS:
+        durum = (body.ai.get(f"{key}Durum") or "").strip()
+        tavsiyeler = body.ai.get(f"{key}Tavsiyeler") or []
+        lines.append(f"## {title}{' — ' + durum if durum else ''}")
+        for t in tavsiyeler:
+            lines.append(f"  - {t}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _build_report_html(body: "ReportEmailRequest") -> str:
+    def esc(x: object) -> str:
+        return html.escape(str(x))
+
+    sections_html = []
+    for key, title in _REPORT_SECTIONS:
+        durum = (body.ai.get(f"{key}Durum") or "").strip()
+        tavsiyeler = body.ai.get(f"{key}Tavsiyeler") or []
+        items = "".join(
+            f'<li style="margin:0 0 6px;line-height:1.5;">{esc(t)}</li>'
+            for t in tavsiyeler
+        )
+        sections_html.append(
+            f'<div style="margin:0 0 18px;padding:14px 16px;background:#f6fbf9;'
+            f'border:1px solid #d6ece2;border-radius:10px;">'
+            f'<div style="font-size:15px;font-weight:700;color:#0F6E56;margin-bottom:8px;">'
+            f'{esc(title)}{" — " + esc(durum) if durum else ""}</div>'
+            f'<ul style="margin:0;padding-left:18px;color:#333;font-size:13px;">{items}</ul>'
+            f'</div>'
+        )
+
+    return f"""\
+<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#1a1a18;">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:18px;">
+    <div style="width:34px;height:34px;border-radius:8px;background:#1D9E75;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;">E</div>
+    <div style="font-size:18px;font-weight:700;">EduAI — Akademik Tavsiye Raporu</div>
+  </div>
+  <div style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap;">
+    <div style="flex:1;min-width:120px;background:#e1f5ee;border:1px solid #9fe1cb;border-radius:10px;padding:12px;">
+      <div style="font-size:11px;color:#0f6e56;text-transform:uppercase;">Genel ortalama</div>
+      <div style="font-size:24px;font-weight:700;color:#0f6e56;">{body.genel_ort}<span style="font-size:13px;color:#888;"> / 100</span></div>
+    </div>
+    {'<div style="flex:1;min-width:120px;background:#fff;border:1px solid #eee;border-radius:10px;padding:12px;"><div style="font-size:11px;color:#888;text-transform:uppercase;">En güçlü</div><div style="font-size:18px;font-weight:700;color:#0f6e56;">' + esc(body.guclu) + '</div></div>' if body.guclu else ''}
+    {'<div style="flex:1;min-width:120px;background:#fff;border:1px solid #eee;border-radius:10px;padding:12px;"><div style="font-size:11px;color:#888;text-transform:uppercase;">Gelişmeli</div><div style="font-size:18px;font-weight:700;color:#185fa5;">' + esc(body.zayif) + '</div></div>' if body.zayif else ''}
+  </div>
+  {''.join(sections_html)}
+  <div style="margin-top:18px;font-size:11px;color:#aaa;text-align:center;">Bu rapor EduAI tarafından otomatik oluşturuldu.</div>
+</div>"""
+
+
+@app.post("/api/send-report")
+async def send_report(body: ReportEmailRequest, user: User = Depends(get_current_user)):
+    """Analiz raporunu giriş yapan kullanıcının kendi e-postasına gönderir."""
+    subject = f"EduAI — Akademik Tavsiye Raporun (Ortalama {body.genel_ort}/100)"
+    try:
+        await run_in_threadpool(
+            send_report_email,
+            user.email,
+            subject,
+            _build_report_html(body),
+            _build_report_text(body),
+        )
+    except EmailConfigError as e:
+        # Yapılandırma eksik (local.env'de App Password yok) → 503
+        raise HTTPException(status_code=503, detail=str(e))
+    except EmailSendError as e:
+        # SMTP timeout / auth / bağlantı → 502; demo donmaz, mesaj döner
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True, "to": user.email}
 
 
 @app.get("/")

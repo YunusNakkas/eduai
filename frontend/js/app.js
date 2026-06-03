@@ -793,24 +793,51 @@
     });
 
     // Şifre değiştir
-    document.getElementById('pwdSaveBtn').addEventListener('click', async () => {
+    document.getElementById('pwdSendCodeBtn').addEventListener('click', async () => {
         const current = document.getElementById('pwdCurrent').value;
         const next = document.getElementById('pwdNew').value;
         const errEl = document.getElementById('pwdError');
+        errEl.style.color = '#d94f4f';
+        errEl.innerText = '';
+        if (!current || !next) { errEl.innerText = 'Önce mevcut ve yeni şifreyi doldurun.'; return; }
+        const btn = document.getElementById('pwdSendCodeBtn');
+        btn.disabled = true; btn.innerText = 'Gönderiliyor...';
+        try {
+            const res = await fetch(`${API_BASE}/auth/request-password-code`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...authHeaders() }
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { errEl.innerText = data.detail || 'Kod gönderilemedi.'; return; }
+            errEl.style.color = '#1D9E75';
+            errEl.innerText = 'Kod e-postana gönderildi (5 dk geçerli).';
+            document.getElementById('pwdCode').focus();
+        } catch { errEl.innerText = 'Sunucuya bağlanılamadı.'; }
+        finally { btn.disabled = false; btn.innerText = '📧 E-postama doğrulama kodu gönder'; }
+    });
+
+    document.getElementById('pwdSaveBtn').addEventListener('click', async () => {
+        const current = document.getElementById('pwdCurrent').value;
+        const next = document.getElementById('pwdNew').value;
+        const code = document.getElementById('pwdCode').value.trim();
+        const errEl = document.getElementById('pwdError');
+        errEl.style.color = '#d94f4f';
         errEl.innerText = '';
         if (!current || !next) { errEl.innerText = 'Her iki alan zorunlu.'; return; }
+        if (!code) { errEl.innerText = 'Önce e-postana gelen kodu girin.'; return; }
         const btn = document.getElementById('pwdSaveBtn');
         btn.disabled = true; btn.innerText = 'Kaydediliyor...';
         try {
             const res = await fetch(`${API_BASE}/auth/change-password`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...authHeaders() },
-                body: JSON.stringify({ current_password: current, new_password: next })
+                body: JSON.stringify({ current_password: current, new_password: next, code })
             });
             const data = await res.json();
             if (!res.ok) { errEl.innerText = data.detail || 'Hata oluştu.'; return; }
             document.getElementById('pwdCurrent').value = '';
             document.getElementById('pwdNew').value = '';
+            document.getElementById('pwdCode').value = '';
             errEl.style.color = '#1D9E75';
             errEl.innerText = 'Şifre güncellendi!';
             setTimeout(() => { errEl.innerText = ''; errEl.style.color = '#d94f4f'; }, 3000);

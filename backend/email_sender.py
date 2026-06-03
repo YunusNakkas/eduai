@@ -73,3 +73,7 @@ def send_report_email(to_email: str, subject: str, html_body: str, text_body: st
     except (smtplib.SMTPException, OSError) as e:
         # OSError: timeout / bağlantı reddi vb. — demo donmaz, mesajla döneriz
         raise EmailSendError(f"Mail gönderilemedi: {e}") from e
+
+
+# Genel ad — rapor dışı mailler (ör. şifre doğrulama kodu) için
+send_email = send_report_email

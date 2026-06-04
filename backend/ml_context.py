@@ -68,10 +68,17 @@ def ensure_sklearn_model(project_root: Path) -> None:
             ("classifier", RandomForestClassifier(n_estimators=300, class_weight='balanced', random_state=42, n_jobs=-1)),
         ]
     )
+    # Kaydetmeden önce dürüst bir genelleme skoru ölç (5 kat çapraz doğrulama, macro F1)
+    from sklearn.model_selection import cross_val_score  # type: ignore
+    try:
+        cv_f1 = float(cross_val_score(pipeline, X, y, cv=5, scoring="f1_macro").mean())
+    except Exception:
+        cv_f1 = None
+
     pipeline.fit(X, y)
     stats = {col: {"mean": float(df[col].mean()), "std": float(df[col].std())} for col in FEATURE_COLS}
     joblib.dump(
-        {"pipeline": pipeline, "stats": stats},
+        {"pipeline": pipeline, "stats": stats, "cv_f1_macro_mean": cv_f1},
         model_path,
     )
 

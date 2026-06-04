@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session# type: ignore
 
 from .auth import ALGORITHM, SECRET_KEY, get_current_user, router as auth_router
 from .email_sender import EmailConfigError, EmailSendError, send_report_email
-from .llm import LLMError, groq_generate, use_groq
+from .llm import LLMError, groq_generate
+from .logger import logger
 from .database import get_db, init_db
+from .gap_analysis import analyze_gap, gap_context_paragraph
 from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
 from .models import Analysis, Goal, User
 from .submission_csv import append_analyze_submission
@@ -197,25 +199,72 @@ def _pick_model_name() -> str:
     raise HTTPException(status_code=503, detail="Uygun Gemini modeli bulunamadı")
 
 
-def _generate_raw(prompt: str) -> tuple[str, str]:
-    """Seçili sağlayıcıdan ham metin üretir. (ham_metin, model_etiketi) döner.
+def _gemini_available() -> bool:
+    return bool((os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip())
 
-    Groq (use_groq) varsa onu, yoksa Gemini'yi kullanır. Hataları HTTPException'a çevirir.
-    """
-    if use_groq():
-        try:
-            raw, model_name = groq_generate(prompt)
-        except LLMError as e:
-            raise HTTPException(status_code=502, detail=f"Groq hatası: {e!s}") from e
-        return raw.strip(), model_name
 
-    model_name = _pick_model_name()
-    model = genai.GenerativeModel(model_name)
+def _groq_available() -> bool:
+    return bool((os.environ.get("GROQ_API_KEY") or "").strip())
+
+
+def _fallback_enabled() -> bool:
+    """LLM_FALLBACK=0/false ile kapatılabilir; varsayılan açık."""
+    return (os.environ.get("LLM_FALLBACK") or "1").strip().lower() not in ("0", "false", "no")
+
+
+def _gemini_generate(prompt: str) -> tuple[str, str]:
+    """Gemini'den ham metin üretir. Tüm hataları LLMError'a çevirir (fallback için tek tip)."""
     try:
+        model_name = _pick_model_name()
+        model = genai.GenerativeModel(model_name)
         response = model.generate_content(prompt)
+    except HTTPException as e:
+        raise LLMError(f"Gemini: {e.detail}") from e
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Gemini hatası: {e!s}") from e
+        raise LLMError(f"Gemini hatası: {e!s}") from e
     return _gemini_text(response).strip(), model_name
+
+
+def _generate_raw(prompt: str) -> tuple[str, str]:
+    """Ham metin üretir; birincil sağlayıcı başarısızsa diğerine otomatik düşer.
+
+    Sıra: LLM_PROVIDER=groq ise Groq birincil, aksi halde Gemini birincil. Yedek sağlayıcı
+    yalnızca anahtarı tanımlıysa ve LLM_FALLBACK kapalı değilse denenir. İkisi de
+    patlarsa toplanan hatalar HTTPException(502) olarak yükseltilir.
+    """
+    # (ad, üretici fn, kullanılabilirlik) — sırayla denenir
+    providers = {
+        "groq": (groq_generate, _groq_available),
+        "gemini": (_gemini_generate, _gemini_available),
+    }
+    # Birincil sağlayıcı: yalnızca LLM_PROVIDER=groq ise Groq, aksi halde Gemini.
+    provider = (os.environ.get("LLM_PROVIDER") or "").strip().lower()
+    order = ["groq", "gemini"] if provider == "groq" else ["gemini", "groq"]
+    if not _fallback_enabled():
+        order = order[:1]
+
+    errors: list[str] = []
+    attempted = False
+    for name in order:
+        fn, available = providers[name]
+        if not available():
+            continue
+        attempted = True
+        try:
+            raw, model_name = fn(prompt)
+            if errors:  # birincil patlamıştı, yedeğe düştük
+                logger.warning("LLM fallback → %s kullanıldı (önceki: %s)", name, " | ".join(errors))
+            return raw.strip(), model_name
+        except LLMError as e:
+            errors.append(f"{name}: {e!s}")
+            logger.warning("LLM sağlayıcı '%s' başarısız: %s", name, e)
+
+    if not attempted:
+        raise HTTPException(
+            status_code=503,
+            detail="Hiçbir LLM sağlayıcısı yapılandırılmamış (GEMINI_API_KEY veya GROQ_API_KEY gerekli).",
+        )
+    raise HTTPException(status_code=502, detail="Tüm LLM sağlayıcıları başarısız: " + " | ".join(errors))
 
 
 app = FastAPI(title="EduAI Backend", version="1.0.0")
@@ -309,7 +358,21 @@ def analyze(
             status_code=500,
             detail="Scikit-learn modeli yüklendi ancak tahmin üretilemedi.",
         )
-    prompt = _build_prompt(body.notlar, body.rutinler, ortalamalar, ml_extra)
+
+    # Fark analizi: notlardan gelen seviye ile alışkanlıktan tahmin edilen seviyeyi kıyaslar.
+    # Tavsiyeye değer kattığı için Gemini bağlamına eklenir; başarısız olursa analiz aksamaz.
+    gap = None
+    try:
+        gap = analyze_gap(
+            PROJECT_ROOT,
+            ortalamalar["mat"], ortalamalar["fiz"], ortalamalar["kim"],
+            body.rutinler.calisma, body.rutinler.uyku,
+        )
+    except Exception as e:  # model yok / tahmin hatası — fark analizi opsiyonel
+        logger.warning("Fark analizi atlandı: %s", e)
+
+    prompt_extra = f"{ml_extra}\n{gap_context_paragraph(gap)}" if gap else ml_extra
+    prompt = _build_prompt(body.notlar, body.rutinler, ortalamalar, prompt_extra)
 
     raw, model_name = _generate_raw(prompt)
     if not raw:
@@ -353,6 +416,7 @@ def analyze(
         "ortalamalar": ortalamalar,
         "model": model_name,
         "sklearn": sk_meta,
+        "gap": gap,
         "submission_logged": submission_logged,
     }
 

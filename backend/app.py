@@ -660,30 +660,35 @@ async def send_report(body: ReportEmailRequest, user: User = Depends(get_current
     return {"ok": True, "to": user.email}
 
 
+# HTML/CSS sürüm parametresi taşımadığı için tarayıcı bayat kopya gösterebiliyor;
+# no-cache her istekte yeniden doğrulamayı zorlar (içerik değişmemişse 304 döner).
+_NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 @app.get("/")
 def serve_index():
     f = _FRONTEND_DIR / "index.html"
-    return FileResponse(f if f.exists() else PROJECT_ROOT / "index.html")
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "index.html", headers=_NO_CACHE)
 
 
 @app.get("/login")
 @app.get("/login.html")
 def serve_login():
     f = _FRONTEND_DIR / "login.html"
-    return FileResponse(f if f.exists() else PROJECT_ROOT / "login.html")
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "login.html", headers=_NO_CACHE)
 
 
 @app.get("/reset")
 @app.get("/reset.html")
 def serve_reset():
     f = _FRONTEND_DIR / "reset.html"
-    return FileResponse(f if f.exists() else PROJECT_ROOT / "reset.html")
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "reset.html", headers=_NO_CACHE)
 
 
 @app.get("/style.css")
 def serve_css():
     f = _FRONTEND_DIR / "style.css"
-    return FileResponse(f if f.exists() else PROJECT_ROOT / "style.css")
+    return FileResponse(f if f.exists() else PROJECT_ROOT / "style.css", headers=_NO_CACHE)
 
 
 _js_dir = _FRONTEND_DIR / "js" if (_FRONTEND_DIR / "js").exists() else PROJECT_ROOT / "js"

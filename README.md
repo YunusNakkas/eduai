@@ -52,12 +52,15 @@ Proje kökünde `local.env` dosyası oluştur:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+GROQ_API_KEY=your_groq_api_key          # opsiyonel — yedek LLM sağlayıcı
 JWT_SECRET_KEY=gizli-bir-anahtar-belirle
 ALLOWED_ORIGINS=http://127.0.0.1:8000,http://localhost:8000
 DATABASE_URL=postgresql://kullanici:sifre@host/dbadi?sslmode=require
 ```
 
 > **Gemini API anahtarı:** [Google AI Studio](https://aistudio.google.com/) → "Get API key"
+>
+> **Groq API anahtarı (opsiyonel):** [console.groq.com/keys](https://console.groq.com/keys) → ücretsiz. Tanımlıysa Gemini çökerse/kotası dolarsa istek otomatik Groq'a düşer (ve tersi). `LLM_PROVIDER=groq` ile Groq'u birincil yapabilir, `LLM_FALLBACK=0` ile otomatik geçişi kapatabilirsiniz.
 >
 > **PostgreSQL:** [Neon.tech](https://neon.tech) ücretsiz plan yeterlidir. `DATABASE_URL` olmadan uygulama yerel SQLite'a düşer.
 

@@ -7,10 +7,10 @@ kontrol etmek için kullanılır.
 """
 
 import os
-import joblib
-import pandas as pd
+import joblib# type: ignore
+import pandas as pd # type: ignore
 import numpy as np
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split# type: ignore
 from sklearn.metrics import f1_score, classification_report, confusion_matrix
 
 # Ayarlar

@@ -51,7 +51,8 @@ def _build_message(key: str, study: float, sleep: float, avg: float,
     """(mesaj, somut_aksiyon) — öğrencinin kendi sayılarıyla kişiselleştirilmiş."""
     s = _fmt(study)
     a = f"{round(avg, 1):g}"
-    ts, tu = _fmt(tgt["study"]), _fmt(tgt["sleep"])
+    # Hedefler medyandan gelir (7.9 gibi olabilir); "~" yaklaşık olduğu için tam saate yuvarla
+    ts, tu = _fmt(round(tgt["study"])), _fmt(round(tgt["sleep"]))
 
     if key == "risk":
         msg = (f"Günde sadece {s} saat çalışıp {a} ortalama tutturmuşsun — şu an yeteneğin "

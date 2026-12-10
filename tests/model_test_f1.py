@@ -5,16 +5,20 @@
 yükler ve test seti üzerindeki performansını test eder.
 """
 
-import joblib
+from pathlib import Path
+
+import joblib# type: ignore
 import pandas as pd
-import numpy as np
+import numpy as np# type: ignore
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import f1_score, classification_report, confusion_matrix
+from sklearn.metrics import f1_score, classification_report, confusion_matrix# type: ignore
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 def test_et():
     # 1. Ayarlar
-    MODEL_PATH = "tavsiye_modeli_v4.joblib"
-    CSV_PATH = "StudentsPerformance_Extended.csv"
+    MODEL_PATH = str(PROJECT_ROOT / "tavsiye_modeli_v4.joblib")
+    CSV_PATH = str(PROJECT_ROOT / "StudentsPerformance_Extended.csv")
     FEATURE_COLS = ['math score', 'physical score', 'chemical score', 'study_hours', 'sleep_hours']
     
     try:

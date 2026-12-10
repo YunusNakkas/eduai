@@ -13,45 +13,199 @@ body{
   min-height:100vh;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
 }
+/* Dekoratif arka plan: kayan grafik kağıdı ızgarası */
+.bg{
+  position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;
+  background:
+    linear-gradient(rgba(0,0,0,0.035) 1px, transparent 1px) 0 0/30px 30px,
+    linear-gradient(90deg, rgba(0,0,0,0.035) 1px, transparent 1px) 0 0/30px 30px;
+  animation:gridDrift 24s linear infinite;
+}
+@keyframes gridDrift{from{background-position:0 0,0 0;}to{background-position:30px 30px,30px 30px;}}
+/* Yavaşça süzülen renkli ışık blobları */
+.blob{position:absolute;border-radius:50%;filter:blur(48px);opacity:0.55;animation:drift 22s ease-in-out infinite;}
+.blob.b1{width:380px;height:380px;left:-60px;top:-40px;background:rgba(29,158,117,0.22);}
+.blob.b2{width:420px;height:420px;right:-80px;bottom:-90px;background:rgba(124,114,214,0.22);animation-delay:-7s;}
+.blob.b3{width:300px;height:300px;left:55%;top:8%;background:rgba(29,158,117,0.14);animation-delay:-13s;}
+@keyframes drift{
+  0%,100%{transform:translate(0,0) scale(1);}
+  33%{transform:translate(40px,30px) scale(1.08);}
+  66%{transform:translate(-30px,20px) scale(0.95);}
+}
+/* "Akan" veri çizgisi — stroke ile soldan sağa çizilir */
+.flow{position:absolute;left:0;width:100%;}
+.flow path{fill:none;stroke-width:2;stroke-linecap:round;stroke-dasharray:14 10;animation:flow 3.5s linear infinite;}
+.flow .l1{stroke:rgba(29,158,117,0.22);}
+.flow .l2{stroke:rgba(124,114,214,0.20);}
+@keyframes flow{to{stroke-dashoffset:-48;}}
+/* Yavaş dönen geometrik şekiller */
+.bg svg.spin{animation:spin 40s linear infinite;}
+.bg svg.spin.rev{animation-direction:reverse;animation-duration:55s;}
+@keyframes spin{to{transform:rotate(360deg);}}
+.bg span{
+  position:absolute;white-space:nowrap;user-select:none;font-weight:600;
+  font-family:'Cambria Math','Georgia',serif;
+  color:rgba(29,158,117,0.16);
+  animation:floaty 16s ease-in-out infinite;
+}
+.bg span.p{color:rgba(124,114,214,0.16);}
+.bg svg{position:absolute;overflow:visible;animation:floaty 20s ease-in-out infinite;}
+.bg .g{stroke:rgba(29,158,117,0.22);fill:none;}
+.bg .gp{stroke:rgba(124,114,214,0.22);fill:none;}
+.bg .gf{fill:rgba(29,158,117,0.10);}
+.bg .gd{fill:rgba(124,114,214,0.20);}
+@keyframes floaty{
+  0%,100%{transform:translateY(0) rotate(var(--r,0deg));}
+  50%{transform:translateY(-20px) rotate(var(--r,0deg));}
+}
+@media (prefers-reduced-motion: reduce){
+  .bg,.bg span,.bg svg,.bg svg.spin,.blob,.flow path{animation:none;}
+}
 .card{
+  position:relative;z-index:1;
   background:#fff;
   border:0.5px solid rgba(0,0,0,0.12);
-  border-radius:16px;
-  box-shadow:0 8px 40px rgba(0,0,0,0.08);
-  padding:40px 44px;
-  width:100%;max-width:400px;
+  border-radius:18px;
+  box-shadow:0 12px 50px rgba(0,0,0,0.10);
+  padding:52px 56px;
+  width:100%;max-width:480px;
 }
 .logo{
-  display:flex;align-items:center;gap:10px;
-  font-size:18px;font-weight:700;color:#1a1a18;
-  margin-bottom:32px;
+  display:flex;align-items:center;gap:12px;
+  font-size:21px;font-weight:700;color:#1a1a18;
+  margin-bottom:38px;
 }
-.logo-dot{width:24px;height:24px;border-radius:7px;background:#1D9E75;flex-shrink:0;}
-.title{font-size:22px;font-weight:600;color:#1a1a18;margin-bottom:22px;}
-.field{display:flex;flex-direction:column;gap:6px;margin-bottom:16px;}
-.field label{font-size:12px;font-weight:500;color:#5f5e5a;}
+.logo-dot{width:28px;height:28px;border-radius:8px;background:#1D9E75;flex-shrink:0;}
+.title{font-size:27px;font-weight:600;color:#1a1a18;margin-bottom:26px;}
+.field{display:flex;flex-direction:column;gap:7px;margin-bottom:19px;}
+.field label{font-size:13px;font-weight:500;color:#5f5e5a;}
 .field input{
-  border:1px solid rgba(0,0,0,0.18);border-radius:8px;
-  padding:10px 13px;font-size:14px;color:#1a1a18;outline:none;
+  border:1px solid rgba(0,0,0,0.18);border-radius:9px;
+  padding:13px 15px;font-size:15px;color:#1a1a18;outline:none;
   transition:border-color 0.15s;
 }
 .field input:focus{border-color:#1D9E75;}
-.error{font-size:12px;color:#d94f4f;min-height:18px;margin-bottom:8px;}
+.error{font-size:13px;color:#d94f4f;min-height:19px;margin-bottom:9px;}
 .btn{
   width:100%;background:#1D9E75;color:#fff;
-  border:none;border-radius:8px;padding:12px;
-  font-size:14px;font-weight:600;cursor:pointer;
+  border:none;border-radius:9px;padding:14px;
+  font-size:15px;font-weight:600;cursor:pointer;
   transition:background 0.15s;margin-top:2px;
 }
 .btn:hover{background:#178a63;}
 .btn:disabled{background:#a0c8bb;cursor:not-allowed;}
-.switch{font-size:12px;color:#888780;text-align:center;margin-top:18px;}
+.switch{font-size:13px;color:#888780;text-align:center;margin-top:20px;}
 .switch a{color:#1D9E75;text-decoration:none;font-weight:500;}
 .switch a:hover{text-decoration:underline;}
 .divider{height:1px;background:rgba(0,0,0,0.08);margin:20px 0;}
 </style>
 </head>
 <body>
+<!-- Dekoratif matematik/istatistik arka planı (uygulamanın z-skor & ortalama temasına gönderme) -->
+<div class="bg" aria-hidden="true">
+  <div class="blob b1"></div>
+  <div class="blob b2"></div>
+  <div class="blob b3"></div>
+
+  <!-- Akan veri çizgileri -->
+  <svg class="flow" style="top:24%;" height="60" viewBox="0 0 1200 60" preserveAspectRatio="none">
+    <path class="l1" d="M0,30 C150,5 250,55 400,30 C550,5 650,55 800,30 C950,5 1050,55 1200,30"/>
+  </svg>
+  <svg class="flow" style="top:72%;" height="60" viewBox="0 0 1200 60" preserveAspectRatio="none">
+    <path class="l2" d="M0,30 C160,55 260,5 420,30 C580,55 680,5 840,30 C1000,55 1100,5 1200,30"/>
+  </svg>
+
+  <span style="left:8%;top:14%;font-size:64px;--r:-8deg;animation-delay:0s;">∑</span>
+  <span style="left:74%;top:10%;font-size:22px;--r:6deg;animation-delay:1.2s;">z = (x − μ) / σ</span>
+  <span class="p" style="left:20%;top:70%;font-size:48px;--r:10deg;animation-delay:2.4s;">π</span>
+  <span style="left:86%;top:46%;font-size:40px;--r:-6deg;animation-delay:3.1s;">√</span>
+  <span class="p" style="left:60%;top:84%;font-size:20px;--r:-4deg;animation-delay:0.7s;">x̄ = Σxᵢ / n</span>
+  <span style="left:6%;top:46%;font-size:54px;--r:7deg;animation-delay:4s;">∫</span>
+  <span class="p" style="left:90%;top:18%;font-size:30px;--r:-10deg;animation-delay:2s;">σ²</span>
+  <span style="left:34%;top:8%;font-size:26px;--r:5deg;animation-delay:5.2s;">f(x)</span>
+  <span style="left:14%;top:88%;font-size:34px;--r:-7deg;animation-delay:1.8s;">Δ</span>
+  <span class="p" style="left:46%;top:50%;font-size:30px;--r:8deg;animation-delay:3.6s;">≈ 0.92</span>
+  <span style="left:78%;top:66%;font-size:44px;--r:-5deg;animation-delay:2.8s;">%</span>
+  <span style="left:30%;top:32%;font-size:24px;--r:4deg;animation-delay:6s;">85 · 78 · 92</span>
+  <span style="left:54%;top:22%;font-size:30px;--r:-9deg;animation-delay:7s;">μ ± σ</span>
+  <span class="p" style="left:24%;top:54%;font-size:22px;--r:6deg;animation-delay:4.6s;">R² = 0.87</span>
+  <span style="left:68%;top:38%;font-size:38px;--r:-3deg;animation-delay:5.8s;">∞</span>
+  <span class="p" style="left:4%;top:30%;font-size:26px;--r:9deg;animation-delay:2.2s;">θ</span>
+  <span style="left:48%;top:72%;font-size:28px;--r:-6deg;animation-delay:6.6s;">P(x) →</span>
+  <span class="p" style="left:88%;top:34%;font-size:24px;--r:5deg;animation-delay:3.3s;">∂y/∂x</span>
+  <span style="left:38%;top:90%;font-size:32px;--r:-8deg;animation-delay:1.4s;">∝</span>
+  <span style="left:64%;top:6%;font-size:22px;--r:7deg;animation-delay:8s;">73 ↗ 96</span>
+  <span class="p" style="left:10%;top:62%;font-size:34px;--r:-4deg;animation-delay:4.2s;">≠</span>
+  <span style="left:94%;top:58%;font-size:30px;--r:8deg;animation-delay:5.5s;">∆t</span>
+
+  <!-- Normal dağılım eğrisi (z-skor temasının kalbi) -->
+  <svg width="180" height="90" viewBox="0 0 180 90" style="left:62%;top:50%;--r:-4deg;animation-delay:1s;">
+    <line class="g" x1="6" y1="80" x2="174" y2="80" stroke-width="1.2"/>
+    <path class="gf" d="M10,80 C50,80 60,12 90,12 C120,12 130,80 170,80 Z"/>
+    <path class="g" d="M10,80 C50,80 60,12 90,12 C120,12 130,80 170,80" stroke-width="1.6"/>
+    <line class="g" x1="90" y1="14" x2="90" y2="80" stroke-width="1" stroke-dasharray="3 3"/>
+  </svg>
+
+  <!-- Mini bar grafik -->
+  <svg width="120" height="80" viewBox="0 0 120 80" style="left:16%;top:24%;--r:5deg;animation-delay:3.5s;">
+    <line class="gp" x1="8" y1="72" x2="112" y2="72" stroke-width="1.2"/>
+    <rect class="gd" x="14" y="44" width="14" height="28" rx="2"/>
+    <rect class="gd" x="36" y="30" width="14" height="42" rx="2"/>
+    <rect class="gd" x="58" y="52" width="14" height="20" rx="2"/>
+    <rect class="gd" x="80" y="18" width="14" height="54" rx="2"/>
+  </svg>
+
+  <!-- Scatter / regresyon noktaları -->
+  <svg width="130" height="100" viewBox="0 0 130 100" style="left:40%;top:60%;--r:6deg;animation-delay:6.2s;">
+    <line class="g" x1="10" y1="90" x2="120" y2="90" stroke-width="1.2"/>
+    <line class="g" x1="10" y1="10" x2="10" y2="90" stroke-width="1.2"/>
+    <line class="gp" x1="14" y1="82" x2="116" y2="22" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <circle class="gd" cx="26" cy="78" r="3"/>
+    <circle class="gd" cx="44" cy="66" r="3"/>
+    <circle class="gd" cx="58" cy="58" r="3"/>
+    <circle class="gd" cx="74" cy="44" r="3"/>
+    <circle class="gd" cx="92" cy="36" r="3"/>
+    <circle class="gd" cx="108" cy="26" r="3"/>
+  </svg>
+
+  <!-- Donut / pasta grafik -->
+  <svg class="spin" width="90" height="90" viewBox="0 0 42 42" style="left:80%;top:14%;animation-delay:0s;">
+    <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(0,0,0,0.05)" stroke-width="5"/>
+    <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(29,158,117,0.30)" stroke-width="5" stroke-dasharray="42 58" stroke-dashoffset="25"/>
+    <circle cx="21" cy="21" r="15.9" fill="none" stroke="rgba(124,114,214,0.30)" stroke-width="5" stroke-dasharray="28 72" stroke-dashoffset="-17"/>
+  </svg>
+
+  <!-- Alanlı çizgi grafik -->
+  <svg width="150" height="80" viewBox="0 0 150 80" style="left:6%;top:74%;--r:3deg;animation-delay:2.6s;">
+    <line class="g" x1="6" y1="72" x2="144" y2="72" stroke-width="1.2"/>
+    <path class="gf" d="M8,60 L34,40 L60,52 L86,26 L112,38 L138,16 L138,72 L8,72 Z"/>
+    <path class="g" d="M8,60 L34,40 L60,52 L86,26 L112,38 L138,16" stroke-width="1.8"/>
+  </svg>
+
+  <!-- Altıgen ağ (hexagon outline) -->
+  <svg class="spin rev" width="100" height="100" viewBox="0 0 100 100" style="left:50%;top:80%;animation-delay:-10s;">
+    <polygon class="gp" points="50,8 86,29 86,71 50,92 14,71 14,29" stroke-width="1.4"/>
+    <polygon class="g" points="50,26 70,38 70,62 50,74 30,62 30,38" stroke-width="1.2"/>
+  </svg>
+
+  <!-- Eş merkezli halkalar -->
+  <svg class="spin" width="110" height="110" viewBox="0 0 110 110" style="left:2%;top:6%;animation-delay:-20s;">
+    <circle class="g" cx="55" cy="55" r="48" stroke-width="1.2" stroke-dasharray="6 8"/>
+    <circle class="gp" cx="55" cy="55" r="32" stroke-width="1.2"/>
+    <circle class="gd" cx="55" cy="7" r="3.5"/>
+    <circle class="gd" cx="103" cy="55" r="3"/>
+  </svg>
+
+  <!-- Üçgen -->
+  <svg class="spin rev" width="70" height="70" viewBox="0 0 70 70" style="left:90%;top:72%;animation-delay:-30s;">
+    <polygon class="g" points="35,8 62,58 8,58" stroke-width="1.6"/>
+  </svg>
+
+  <span style="left:58%;top:64%;font-size:24px;--r:5deg;animation-delay:9s;">∇</span>
+  <span class="p" style="left:26%;top:16%;font-size:22px;--r:-6deg;animation-delay:10s;">lim →∞</span>
+  <span style="left:82%;top:88%;font-size:30px;--r:7deg;animation-delay:8.5s;">±</span>
+  <span class="p" style="left:44%;top:38%;font-size:26px;--r:-5deg;animation-delay:11s;">Σ/n</span>
+</div>
 <div class="card">
   <div class="logo"><div class="logo-dot"></div>EduAI</div>
 

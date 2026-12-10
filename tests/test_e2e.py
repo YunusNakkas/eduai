@@ -94,7 +94,8 @@ def e2e_client():
          patch("backend.app.genai.configure"), \
          patch("backend.auth._verify_otp", return_value=True), \
          patch("backend.auth.send_email", return_value=None), \
-         patch("backend.app.use_groq", return_value=False), \
+         patch("backend.app._gemini_available", return_value=True), \
+         patch("backend.app._groq_available", return_value=False), \
          patch("backend.submission_csv.append_analyze_submission", return_value=True):
 
         instance = MagicMock()

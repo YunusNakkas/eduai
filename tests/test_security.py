@@ -50,7 +50,8 @@ def sec_client():
          patch("backend.app._pick_model_name", return_value="models/gemini-1.5-flash"), \
          patch("backend.auth._verify_otp", return_value=True), \
          patch("backend.auth.send_email", return_value=None), \
-         patch("backend.app.use_groq", return_value=False), \
+         patch("backend.app._gemini_available", return_value=True), \
+         patch("backend.app._groq_available", return_value=False), \
          patch("backend.app.genai.configure"):
         from backend.app import app
         app.dependency_overrides[get_db] = _override_get_db

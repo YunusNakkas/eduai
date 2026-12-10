@@ -27,6 +27,7 @@ from backend.habit_model import (  # noqa: E402
     ensure_habit_model,
     expected_score,
     per_hour_effects,
+    simulator_params,
 )
 
 CSV_PATH = PROJECT_ROOT / "StudentsPerformance_Extended.csv"
@@ -74,6 +75,15 @@ def test_gap_verdicts():
     assert hard_worker["verdict"] == "potansiyel"
     lo, hi = lazy_genius["expected_range"]
     assert lo <= lazy_genius["expected_score"] <= hi
+
+
+def test_simulator_matches_backend():
+    """Tarayıcıdaki what-if formülü, backend'in expected_score()'u ile aynı sonucu vermeli."""
+    bundle = ensure_habit_model(PROJECT_ROOT)
+    p = simulator_params(bundle)
+    for study, sleep in ((0, 6), (2.5, 7.5), (4, 9), (12, 8)):
+        js = p["intercept"] + p["study_effect"] * min(study, p["study_max"]) + p["sleep_effect"] * sleep
+        assert abs(min(max(js, 0), 100) - expected_score(bundle, study, sleep)) < 0.01
 
 
 def main() -> None:

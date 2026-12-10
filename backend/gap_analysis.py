@@ -27,6 +27,7 @@ from .habit_model import (
     ensure_habit_model,
     expected_score,
     grade_tier_from_avg,
+    simulator_params,
 )
 
 
@@ -173,6 +174,7 @@ def analyze_gap(
         "sleep_hours": sleep_hours,
         "target": {"study": study_tgt, "sleep": sleep_tgt},
         "model": {"cv_r2": round(bundle["cv_r2"], 3), "cv_mae": round(bundle["cv_mae"], 2)},
+        "simulator": simulator_params(bundle),
     }
 
 

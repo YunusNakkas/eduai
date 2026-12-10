@@ -134,3 +134,25 @@ def expected_score(bundle: dict[str, Any], study_hours: float, sleep_hours: floa
     study = min(max(float(study_hours), 0.0), bundle["study_max"])
     X = pd.DataFrame([[study, float(sleep_hours)]], columns=HABIT_FEATURES)
     return float(np.clip(bundle["pipeline"].predict(X)[0], 0.0, 100.0))
+
+
+def simulator_params(bundle: dict[str, Any]) -> dict[str, Any]:
+    """What-if simülatörü için modelin tamamı (lineer olduğu için birkaç sayı yeter).
+
+    Tarayıcı bu sayılarla beklenen notu anında hesaplar; slider her oynadığında
+    sunucuya istek gitmez. Formül, expected_score() ile birebir aynıdır:
+        clip(intercept + study_effect·min(study, study_max) + sleep_effect·sleep, 0, 100)
+    """
+    X0 = pd.DataFrame([[0.0, 0.0]], columns=HABIT_FEATURES)
+    return {
+        "intercept": round(float(bundle["pipeline"].predict(X0)[0]), 4),
+        "study_effect": round(bundle["effects"]["study_hours"], 4),
+        "sleep_effect": round(bundle["effects"]["sleep_hours"], 4),
+        "study_max": bundle["study_max"],
+        "resid_lo": round(bundle["resid_q"][25], 2),
+        "resid_hi": round(bundle["resid_q"][75], 2),
+        "grade_bins": [round(b, 2) for b in bundle["grade_bins"]],
+        "level_names": LEVEL_NAMES,
+        "sleep_min": SLEEP_MIN,
+        "sleep_max": SLEEP_MAX,
+    }

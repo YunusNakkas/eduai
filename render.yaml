@@ -1,0 +1,30 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# Dashboard → New → Blueprint → bu repoyu seç. "sync: false" olan değerleri Render sorar.
+services:
+  - type: web
+    name: eduai
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: master
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL          # Neon PostgreSQL bağlantı adresi
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY          # opsiyonel — yedek LLM
+        sync: false
+      - key: SMTP_USER             # opsiyonel — kayıt/şifre e-postaları (Gmail adresi)
+        sync: false
+      - key: SMTP_PASSWORD         # opsiyonel — Gmail App Password
+        sync: false
+      - key: DEMO_ENABLED
+        value: "1"

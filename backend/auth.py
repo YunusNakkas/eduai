@@ -1,5 +1,6 @@
 import os
 import random
+import secrets
 import time
 from datetime import datetime, timedelta
 from typing import Optional
@@ -14,6 +15,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from .database import get_db
+from .demo import create_demo_user, demo_enabled, is_demo_email
 from .email_sender import EmailConfigError, EmailSendError, send_email
 from .models import Analysis, Goal, User
 
@@ -179,6 +181,22 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
     return {"access_token": token, "token_type": "bearer"}
 
 
+@router.post("/demo", response_model=TokenResponse)
+@limiter.limit("5/minute")
+def demo_login(request: Request, db: Session = Depends(get_db)):
+    """Kayıt/e-posta doğrulaması olmadan, örnek verili geçici bir demo hesabıyla giriş."""
+    if not demo_enabled():
+        raise HTTPException(status_code=404, detail="Demo modu kapalı")
+    user = create_demo_user(db, _hash_password(secrets.token_urlsafe(24)))
+    return {"access_token": _create_token(user.email), "token_type": "bearer"}
+
+
+def reject_demo(user: User, action: str) -> None:
+    """E-posta gerektiren işlemler demo hesaplarında kapalı (adres gerçek değil)."""
+    if is_demo_email(user.email):
+        raise HTTPException(status_code=403, detail=f"Demo hesabında {action} kullanılamaz. Denemek için kayıt ol.")
+
+
 @router.get("/me")
 def me(current_user: User = Depends(get_current_user)):
     return {
@@ -186,6 +204,7 @@ def me(current_user: User = Depends(get_current_user)):
         "ad": current_user.ad or "",
         "soyad": current_user.soyad or "",
         "created_at": current_user.created_at,
+        "is_demo": is_demo_email(current_user.email),
     }
 
 
@@ -217,6 +236,7 @@ def update_profile(body: UpdateProfileRequest, current_user: User = Depends(get_
 @limiter.limit("3/minute")
 def request_password_code(request: Request, current_user: User = Depends(get_current_user)):
     """Şifre değiştirme için giriş yapan kullanıcının e-postasına 6 haneli kod gönderir."""
+    reject_demo(current_user, "şifre değiştirme")
     code = _issue_otp(current_user.email)
     subject = "EduAI — Şifre Değiştirme Kodu"
     text = (

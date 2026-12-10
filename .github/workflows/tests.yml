@@ -22,6 +22,6 @@ jobs:
         run: >
           python -m pytest -q
           tests/test_suite.py tests/test_security.py tests/test_performans.py
-          tests/test_e2e.py tests/habit_model_test.py
+          tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py
       - name: Training data must not be modified by tests
         run: git diff --exit-code StudentsPerformance_Extended.csv

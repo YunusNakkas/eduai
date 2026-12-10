@@ -25,7 +25,7 @@ from jose import JWTError, jwt# type: ignore
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session# type: ignore
 
-from .auth import ALGORITHM, SECRET_KEY, get_current_user, router as auth_router
+from .auth import ALGORITHM, SECRET_KEY, get_current_user, reject_demo, router as auth_router
 from .email_sender import EmailConfigError, EmailSendError, send_report_email
 from .llm import LLMError, groq_generate
 from .logger import logger
@@ -642,6 +642,7 @@ def _build_report_html(body: "ReportEmailRequest") -> str:
 @app.post("/api/send-report")
 async def send_report(body: ReportEmailRequest, user: User = Depends(get_current_user)):
     """Analiz raporunu giriş yapan kullanıcının kendi e-postasına gönderir."""
+    reject_demo(user, "e-posta raporu")
     subject = f"EduAI — Akademik Tavsiye Raporun (Ortalama {body.genel_ort}/100)"
     try:
         await run_in_threadpool(

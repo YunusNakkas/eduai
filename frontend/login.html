@@ -93,6 +93,7 @@ body{
   transition:background 0.15s;margin-top:2px;
 }
 .btn:hover{background:#178a63;}
+#demoBtn:hover{background:#6D28D9 !important;}
 .btn:disabled{background:#a0c8bb;cursor:not-allowed;}
 .switch{font-size:13px;color:#888780;text-align:center;margin-top:20px;}
 .switch a{color:#1D9E75;text-decoration:none;font-weight:500;}
@@ -226,6 +227,9 @@ body{
       <a href="#" id="goForgot" style="color:#888780;font-weight:400;">Şifremi unuttum</a>
     </p>
     <div class="divider"></div>
+    <button id="demoBtn" class="btn" style="background:#7C3AED;margin-bottom:6px;">🚀 Demo ile dene — kayıt gerekmez</button>
+    <p style="font-size:11px;color:#888780;text-align:center;margin:0 0 14px;">Örnek geçmişi olan geçici bir hesap açılır (24 saat sonra silinir).</p>
+    <div id="demoError" class="error"></div>
     <p class="switch">Hesabın yok mu? <a href="#" id="goRegister">Kayıt Ol</a></p>
   </div>
 
@@ -314,6 +318,21 @@ body{
       window.location.replace("/");
     } catch { errEl.innerText = "Sunucuya bağlanılamadı."; }
     finally { btn.disabled = false; btn.innerText = "Giriş Yap"; }
+  });
+
+  document.getElementById("demoBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("demoBtn");
+    const errEl = document.getElementById("demoError");
+    errEl.innerText = "";
+    btn.disabled = true; btn.innerText = "Demo hazırlanıyor...";
+    try {
+      const res  = await fetch(`${API_BASE}/auth/demo`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { errEl.innerText = data.detail || data.error || "Demo açılamadı."; return; }
+      sessionStorage.setItem("_eduai_t", data.access_token);
+      window.location.replace("/");
+    } catch { errEl.innerText = "Sunucuya bağlanılamadı (sunucu uyanıyor olabilir, birkaç saniye sonra tekrar dene)."; }
+    finally { btn.disabled = false; btn.innerText = "🚀 Demo ile dene — kayıt gerekmez"; }
   });
 
   document.getElementById("sendRegCodeBtn").addEventListener("click", async () => {

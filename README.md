@@ -25,7 +25,7 @@ EduAI asks a different question: *do your habits match your results?*
 
 ## Features
 
-- **Gap analysis** — grade level (deterministic, from scores) vs. habit level (ML prediction from study + sleep hours), on the same 3-level scale
+- **Gap analysis** — actual average vs. the score your study & sleep habits predict (regression), with an uncertainty range
 - **LLM advice** — structured JSON recommendations; ML + gap context is injected into the prompt
 - **LLM provider fallback** — Gemini ⇄ Groq (Llama 3.3 70B) automatic failover when one is down or out of quota
 - **4-week learning path** per subject, tailored to the student profile
@@ -42,8 +42,8 @@ Browser (vanilla JS SPA + React island, Chart.js)
         ▼
 FastAPI backend
   ├─ grade level      ← average score → Low / Mid / High        (deterministic)
-  ├─ habit model      ← study_hours + sleep_hours → Low/Mid/High (scikit-learn)
-  ├─ gap analysis     ← compare the two → risk / potential / consistent
+  ├─ habit model      ← study_hours + sleep_hours → expected score (monotonic regression)
+  ├─ gap analysis     ← actual vs. expected → risk / potential / consistent
   ├─ z-score profile  ← per-subject strengths & weaknesses vs. dataset
   └─ LLM (Gemini → Groq fallback) ← prompt enriched with all of the above
         │
@@ -61,14 +61,25 @@ model received as input: **label leakage**. Feature importance confirmed it: the
 So we split the problem:
 
 1. **Grade level** is simply computed from scores — no model needed, no pretending.
-2. **Habit model** predicts the level from **study and sleep hours only** — a real prediction task.
-   - 3 classes (Low / Mid / High), Logistic Regression, trained on a train split only
-   - **Macro F1 ≈ 0.42, CV ≈ 0.50** vs. a 0.33 chance baseline
-   - `study_hours` correlates +0.58 with average score; `sleep_hours` −0.16
-3. **Gap analysis** compares the two outputs instead of merging them (merging would reintroduce leakage).
+2. **Habit model** predicts the **expected average score from study and sleep hours only** — a real prediction task.
+   - Linear regression; we compared Linear (R² 0.31), Poly-2 (0.30), Random Forest (0.28) and Gradient Boosting (0.26) — the simplest, most explainable model won
+   - **5-fold CV: R² 0.31, MAE 9.4 points** vs. 11.4 for always predicting the mean
+   - Interpretable effect: **+1 hour of daily study ≈ +6.5 points**
+   - Uncertainty is shown, not hidden: "half of students with your habits score 60–76" (from out-of-fold residuals)
+3. **Gap analysis** compares actual vs. expected score instead of merging the two (merging would reintroduce leakage).
 
-The modest F1 is the point: habits *partly* explain performance. The gap between the two
-is exactly where useful advice lives. We also deduplicated a spam pattern in the dataset
+The modest R² is the point: habits *partly* explain performance. The gap between the two
+is exactly where useful advice lives.
+
+### Responsible-AI guardrails
+
+- **Monotonic constraint.** In the data, more sleep looks associated with *lower* grades — most likely
+  a confounder or synthetic artifact. An unconstrained model would implicitly tell students to sleep less.
+  We fit with non-negative coefficients (`LinearRegression(positive=True)`): more study or sleep can never
+  predict a lower score. It costs nothing (R² 0.313 vs 0.311); the sleep coefficient drops to 0.
+- **Sleep advice comes from health guidelines (7–9 h), not from the model**, and the LLM is instructed never to recommend less than 7 hours.
+- **No extrapolation.** Study hours are clipped to the range seen in training; recommended increases are capped at +2 h per step.
+- Tests enforce these: `python -m pytest tests/habit_model_test.py`. We also deduplicated a spam pattern in the dataset
 (1292 → 1016 rows) that had skewed the class balance.
 
 Evaluation: `python tests/habit_model_test.py` · Reports & plots: [`reports/`](reports/)
@@ -78,7 +89,7 @@ Evaluation: `python tests/habit_model_test.py` · Reports & plots: [`reports/`](
 | Layer | Tech |
 |---|---|
 | Backend | Python, FastAPI, SQLAlchemy, Alembic, slowapi (rate limiting) |
-| ML | scikit-learn (Logistic Regression, Random Forest, StandardScaler pipelines), pandas |
+| ML | scikit-learn (constrained Linear Regression, Random Forest, StandardScaler pipelines), pandas |
 | LLM | Google Gemini 2.5 Flash, Groq (Llama 3.3 70B) as fallback |
 | Database | PostgreSQL (Neon), SQLite fallback for local dev |
 | Auth | JWT (python-jose), bcrypt, email OTP via Gmail SMTP |

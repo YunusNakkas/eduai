@@ -1,81 +1,115 @@
-"""Fark analizi — iki modeli birleştirmeden, çıktılarını kıyaslayarak içgörü üretir.
+"""Fark analizi — gerçek notları, alışkanlıklardan BEKLENEN notla kıyaslayarak içgörü üretir.
 
-İki model AYRI kalır (birleştirmek leakage getirir, bkz. habit_model.py):
-  - Not-seviyesi : öğrencinin gerçek notlarından (mevcut DURUM)
-  - Alışkanlık-seviyesi : sadece çalışma+uyku saatinden TAHMİN
+İki kaynak AYRI kalır (birleştirmek leakage getirir, bkz. habit_model.py):
+  - Gerçek ortalama : öğrencinin notlarından (mevcut DURUM)
+  - Beklenen ortalama : sadece çalışma+uyku saatinden regresyon TAHMİNİ
 
-Aradaki fark asıl bilgidir:
-  notlar > alışkanlık  → sonuç iyi ama düzen riskli (sürdürülemez olabilir)
-  notlar < alışkanlık  → düzen iyi, henüz nota yansımamış (potansiyel)
-  notlar = alışkanlık  → tutarlı
+Aradaki fark (artık) asıl bilgidir. "Benzer alışkanlıktaki öğrencilerin yarısının" aldığı
+aralık (CV artıklarının %25-%75 dilimi) referans alınır:
+  gerçek > aralık  → sonuç iyi ama düzen riskli (sürdürülemez olabilir)
+  gerçek < aralık  → düzen iyi, henüz nota yansımamış (potansiyel)
+  aralık içinde    → tutarlı
 
-Mesajlar öğrencinin GERÇEK sayılarıyla (çalışma/uyku saati, ortalama) kişiselleştirilir
-ve her durumda VERİYE DAYALI somut bir hedef verilir (örn. "Yüksek gruptakiler günde
-~4 saat çalışıyor"). Çıktı hem UI'da gösterilir hem Gemini prompt'una bağlam olur.
+Çalışma hedefi modelin saat başına etkisinden hesaplanır ("+1 saat ≈ +6.5 puan").
+Uyku hedefi ise modelden DEĞİL sağlık kılavuzundan (7-9 saat) gelir: model asla
+"daha az uyu" tavsiyesine dönüşmemeli.
 """
 from __future__ import annotations
 
+import math as _m
 from pathlib import Path
 from typing import Any
 
-from .habit_model import LEVEL_NAMES, ensure_habit_model, grade_tier_from_avg
+from .habit_model import (
+    LEVEL_NAMES,
+    SLEEP_MAX,
+    SLEEP_MIN,
+    ensure_habit_model,
+    expected_score,
+    grade_tier_from_avg,
+)
 
 
-def _fmt(saat: float) -> str:
-    """Saat değerini sade yazar: 3.0 -> '3', 0.5 -> '0.5'."""
-    return f"{saat:g}"
+MAX_STEP_HOURS = 2.0  # bir sonraki adım için önerilen en fazla günlük çalışma artışı
 
 
-def _verdict_key(grade_tier: int, habit_tier: int) -> str:
-    gap = grade_tier - habit_tier
-    if gap >= 1:
+def _fmt(x: float) -> str:
+    """Sade sayı: 3.0 -> '3', 0.5 -> '0.5', 67.83 -> '67.8'."""
+    return f"{round(x, 1):g}"
+
+
+def _round_up_half(x: float) -> float:
+    """Saat hedefini yarım saate yukarı yuvarlar (3.2 -> 3.5)."""
+    return _m.ceil(x * 2) / 2
+
+
+def _verdict_key(resid: float, lo: float, hi: float, grade_tier: int) -> str:
+    if resid > hi:
         return "risk"
-    if gap <= -1:
+    if resid < lo:
         return "potansiyel"
     return {2: "uyumlu_yuksek", 1: "uyumlu_orta", 0: "uyumlu_dusuk"}[grade_tier]
 
 
-def _target_tier(key: str, grade_tier: int, habit_tier: int) -> int:
-    """Öğrencinin alışkanlık olarak hedefleyeceği seviye (somut hedef bu seviyenin tipik değerleri)."""
-    return {
-        "risk": grade_tier,            # alışkanlık, notları taşıyacak düzeye çıkmalı
-        "potansiyel": habit_tier,      # alışkanlık zaten iyi, korunmalı
-        "uyumlu_dusuk": 1,             # bir üst: Orta
-        "uyumlu_orta": 2,              # bir üst: Yüksek
-        "uyumlu_yuksek": 2,            # mevcut yüksek tempo korunmalı
-    }[key]
+def _study_target(key: str, study: float, avg: float, expected: float,
+                  effect: float, bins: list[float], study_max: float) -> float:
+    """Önerilen günlük çalışma saati (modelin saat başına etkisinden)."""
+    if key in ("potansiyel", "uyumlu_yuksek") or effect <= 0.1:
+        return study
+    if key == "risk":
+        # Beklenen not, şu anki gerçek ortalamayı taşıyacak düzeye çıksın
+        points = avg - expected
+    else:
+        # Bir üst seviyenin eşiğine ulaşmak için gereken puan
+        threshold = bins[1] if key == "uyumlu_dusuk" else bins[2]
+        points = max(threshold - avg, 0.0) + 1.0
+    target = _round_up_half(study + max(points, 0.0) / effect)
+    # Kademeli: tek adımda en fazla +2 saat (1 → 7.5 saat gibi gerçekçi olmayan sıçramalar yok)
+    target = min(target, study + MAX_STEP_HOURS, _round_up_half(study_max))
+    return max(target, study + 0.5)
 
 
-def _build_message(key: str, study: float, sleep: float, avg: float,
-                   grade_name: str, habit_name: str, tgt: dict[str, float]) -> tuple[str, str]:
+def _sleep_advice(sleep: float) -> tuple[float, str]:
+    """(hedef uyku, not) — sağlık kılavuzundan; asla uykuyu azaltmayı önermez."""
+    if sleep < SLEEP_MIN:
+        return SLEEP_MIN, (f"Uykun {_fmt(sleep)} saat; önerilen {_fmt(SLEEP_MIN)}-{_fmt(SLEEP_MAX)} "
+                           f"saatin altında. En az {_fmt(SLEEP_MIN)} saate çıkar.")
+    if sleep <= SLEEP_MAX:
+        return sleep, f"Uykun ({_fmt(sleep)} saat) önerilen {_fmt(SLEEP_MIN)}-{_fmt(SLEEP_MAX)} saat aralığında; koru."
+    return sleep, (f"Uykun ({_fmt(sleep)} saat) önerilen aralığın üstünde; gün içinde yorgunluk "
+                   f"hissediyorsan düzenini gözden geçir.")
+
+
+def _build_message(key: str, study: float, avg: float, expected: float,
+                   rng: tuple[float, float], effect: float,
+                   study_tgt: float, sleep_tgt: float) -> tuple[str, str]:
     """(mesaj, somut_aksiyon) — öğrencinin kendi sayılarıyla kişiselleştirilmiş."""
-    s = _fmt(study)
-    a = f"{round(avg, 1):g}"
-    # Hedefler medyandan gelir (7.9 gibi olabilir); "~" yaklaşık olduğu için tam saate yuvarla
-    ts, tu = _fmt(round(tgt["study"])), _fmt(round(tgt["sleep"]))
+    s, a, e = _fmt(study), _fmt(avg), _fmt(expected)
+    lo, hi = _fmt(rng[0]), _fmt(rng[1])
+    ts, tu, ef = _fmt(study_tgt), _fmt(sleep_tgt), _fmt(effect)
+    sleep_part = f", uykuyu ~{tu} saatte tut"
 
     if key == "risk":
-        msg = (f"Günde sadece {s} saat çalışıp {a} ortalama tutturmuşsun — şu an yeteneğin "
-               f"seni taşıyor. Ama {grade_name} seviyedeki öğrenciler tipik olarak günde ~{ts} "
-               f"saat çalışıyor; bu tempo başarını uzun vadede taşımayabilir.")
-        act = f"Çalışmayı günde {s} → ~{ts} saate çıkar, uykuyu ~{tu} saatte tut."
+        msg = (f"Günde {s} saat çalışan öğrencilerin ortalaması tipik olarak {lo}-{hi} arası; "
+               f"sen {a} tutturmuşsun. Şu an yeteneğin seni taşıyor, ama bu tempo başarını "
+               f"uzun vadede taşımayabilir.")
+        act = f"Çalışmayı günde {s} → ~{ts} saate çıkar (veride +1 saat ≈ +{ef} puan){sleep_part}."
     elif key == "potansiyel":
-        msg = (f"Günde {s} saat çalışıyorsun — bu {habit_name.lower()} seviyenin düzeni, "
-               f"alışkanlıkların iyi. Ama notların ({a} ort.) henüz bunu yansıtmıyor. "
-               f"Sorun çalışma süresi değil, büyük ihtimalle yöntem.")
+        msg = (f"Alışkanlıklarına göre beklenen ortalaman ~{e} (benzerlerinin yarısı {lo}-{hi} arası), "
+               f"ama notların {a}. Düzenin iyi; sorun büyük ihtimalle süre değil, yöntem.")
         act = ("Süreyi artırmaya gerek yok; yönteme odaklan — hangi derse ne kadar ayırdığını "
                "ve takıldığın konuları gözden geçir.")
     elif key == "uyumlu_dusuk":
-        msg = (f"Hem çalışma düzenin (günde {s} saat) hem notların ({a} ort.) düşük seviyede — "
-               f"tutarlı bir tablo ama en hızlı gelişebileceğin nokta tam da burası.")
-        act = f"Önce düzeni kur: çalışmayı kademeli ~{ts} saate çıkar, uykuyu ~{tu} saatte sabitle."
+        msg = (f"Notların ({a}) alışkanlıklarınla tutarlı (beklenen ~{e}). Tablo net: en hızlı "
+               f"gelişebileceğin nokta çalışma süresi.")
+        act = f"Çalışmayı kademeli olarak {s} → ~{ts} saate çıkar (+1 saat ≈ +{ef} puan){sleep_part}."
     elif key == "uyumlu_orta":
-        msg = (f"Çalışman (günde {s} saat) ve notların ({a} ort.) dengeli, orta seviyedesin. "
+        msg = (f"Çalışman (günde {s} saat) ve notların ({a}) dengeli, orta seviyedesin. "
                f"Bir üst gruba çıkmak gerçekçi bir hedef.")
-        act = f"Yüksek gruba geçmek için çalışmayı ~{ts} saate çıkar, uykuyu ~{tu} saatte koru."
+        act = f"Yüksek gruba geçmek için çalışmayı ~{ts} saate çıkar (+1 saat ≈ +{ef} puan){sleep_part}."
     else:  # uyumlu_yuksek
-        msg = (f"Hem çalışman (günde {s} saat) hem notların ({a} ort.) yüksek — başarın sağlam "
-               f"bir düzene dayanıyor. En sürdürülebilir tablo bu.")
+        msg = (f"Hem çalışman (günde {s} saat) hem notların ({a}) yüksek ve birbiriyle tutarlı — "
+               f"başarın sağlam bir düzene dayanıyor.")
         act = f"Bu tempoyu koru (~{ts} saat çalışma, ~{tu} saat uyku); aşırıya kaçıp tükenme."
     return msg, act
 
@@ -97,26 +131,29 @@ def analyze_gap(
     study_hours: float,
     sleep_hours: float,
 ) -> dict[str, Any]:
-    """İki modeli kıyaslar, kişiselleştirilmiş fark analizi sözlüğü döndürür."""
+    """Gerçek ve beklenen ortalamayı kıyaslar, kişiselleştirilmiş fark analizi döndürür."""
     bundle = ensure_habit_model(project_root)
-    pipe = bundle["pipeline"]
     bins = bundle["grade_bins"]
-    benchmarks = bundle.get("tier_benchmarks", {})
+    q = bundle["resid_q"]
+    effect = bundle["effects"]["study_hours"]
 
     avg = (math + physical + chemical) / 3.0
-    grade_tier = grade_tier_from_avg(avg, bins)
-    habit_tier = int(pipe.predict([[study_hours, sleep_hours]])[0])
+    expected = expected_score(bundle, study_hours, sleep_hours)
+    resid = avg - expected
+    rng = (max(expected + q[25], 0.0), min(expected + q[75], 100.0))
 
-    key = _verdict_key(grade_tier, habit_tier)
-    tgt_tier = _target_tier(key, grade_tier, habit_tier)
-    tgt = benchmarks.get(tgt_tier, benchmarks.get(2, {"study": 4.0, "sleep": 8.0}))
+    grade_tier = grade_tier_from_avg(avg, bins)
+    habit_tier = grade_tier_from_avg(expected, bins)
+    key = _verdict_key(resid, q[25], q[75], grade_tier)
+
+    study_tgt = _study_target(key, study_hours, avg, expected, effect, bins, bundle["study_max"])
+    sleep_tgt, sleep_note = _sleep_advice(sleep_hours)
     icon, headline = _HEADLINES[key]
     message, next_step = _build_message(
-        key, study_hours, sleep_hours, avg,
-        LEVEL_NAMES[grade_tier], LEVEL_NAMES[habit_tier], tgt,
-    )
+        key, study_hours, avg, expected, rng, effect, study_tgt, sleep_tgt)
 
     return {
+        "verdict": key,
         "grade_tier": grade_tier,
         "grade_tier_name": LEVEL_NAMES[grade_tier],
         "habit_tier": habit_tier,
@@ -126,18 +163,29 @@ def analyze_gap(
         "headline": headline,
         "message": message,
         "next_step": next_step,
+        "sleep_note": sleep_note,
         "average_score": round(avg, 1),
+        "expected_score": round(expected, 1),
+        "expected_range": [round(rng[0], 1), round(rng[1], 1)],
+        "residual": round(resid, 1),
+        "study_effect_per_hour": round(effect, 2),
         "study_hours": study_hours,
         "sleep_hours": sleep_hours,
-        "target": tgt,  # {study, sleep} — hedeflenen seviyenin tipik değerleri
+        "target": {"study": study_tgt, "sleep": sleep_tgt},
+        "model": {"cv_r2": round(bundle["cv_r2"], 3), "cv_mae": round(bundle["cv_mae"], 2)},
     }
 
 
 def gap_context_paragraph(result: dict[str, Any]) -> str:
-    """Gemini prompt'una eklenebilecek tek paragraflık özet."""
+    """LLM prompt'una eklenecek tek paragraflık özet."""
+    lo, hi = result["expected_range"]
     return (
-        f"FARK ANALİZİ — Not-seviyesi: {result['grade_tier_name']} (ortalama {result['average_score']}). "
-        f"Alışkanlık-seviyesi (yalnız çalışma+uyku saatinden tahmin): {result['habit_tier_name']}. "
+        f"FARK ANALİZİ — Gerçek not ortalaması: {result['average_score']} ({result['grade_tier_name']}). "
+        f"Yalnız çalışma+uyku saatinden tahmin edilen beklenen ortalama: {result['expected_score']} "
+        f"(benzer alışkanlıktakilerin yarısı {lo}-{hi} arası). "
+        f"Veride günlük +1 saat çalışma ≈ +{result['study_effect_per_hour']} puan. "
         f"Durum: {result['headline']}. {result['message']} Önerilen somut adım: {result['next_step']} "
-        f"Tavsiyelerini bu farkı dikkate alarak yaz."
+        f"Uyku: {result['sleep_note']} "
+        f"Tavsiyelerini bu farkı dikkate alarak yaz. Uyku için ASLA {SLEEP_MIN:g} saatin altını önerme; "
+        f"uyku tavsiyesini {SLEEP_MIN:g}-{SLEEP_MAX:g} saat kılavuzuna dayandır."
     )

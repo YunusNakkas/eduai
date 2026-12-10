@@ -167,11 +167,14 @@
                 <span style="font-size:14.5px;font-weight:700;color:${c.text};">${gap.headline}</span>
               </div>
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:11px;">
-                ${pill('Notların', gap.grade_tier_name)}
-                <span style="color:${c.text};font-weight:700;">→</span>
-                ${pill('Alışkanlıkların', gap.habit_tier_name)}
+                ${pill('Notların', `${gap.average_score} · ${gap.grade_tier_name}`)}
+                <span style="color:${c.text};font-weight:700;">vs</span>
+                ${pill('Alışkanlığına göre beklenen', gap.expected_range
+                    ? `~${gap.expected_score} (${gap.expected_range[0]}–${gap.expected_range[1]})`
+                    : gap.habit_tier_name)}
               </div>
               <div style="font-size:12.5px;line-height:1.65;color:var(--color-text-primary);margin-bottom:10px;">${gap.message}</div>
+              ${gap.sleep_note ? `<div style="font-size:12px;line-height:1.55;color:var(--color-text-secondary);margin-bottom:10px;">😴 ${gap.sleep_note}</div>` : ''}
               <div style="display:flex;align-items:flex-start;gap:7px;background:var(--color-background-primary);border:1px dashed ${c.border};border-radius:8px;padding:9px 11px;font-size:12px;line-height:1.55;color:var(--color-text-primary);">
                 <span style="flex-shrink:0;">🎯</span>
                 <span><b>Sonraki adım:</b> ${gap.next_step}</span>

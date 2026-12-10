@@ -185,77 +185,96 @@
     // ── What-if simülatörü ────────────────────────────────────────────────
     // Model lineer olduğu için backend katsayıları gönderir; hesap tarayıcıda anında yapılır.
     // Formül backend/habit_model.py expected_score() ile aynıdır (test: test_simulator_matches_backend).
+    // Kapalı bir kutu olarak gelir; öğrenci önce kendi notlarını görür, isterse tıklayıp açar.
+    // Uyku slider'ı yok: veride uykunun nota etkisi ölçülemedi (katsayı 0) — uyku sabit tutulur,
+    // uyku önerisi ayrı bir not olarak kılavuzdan (7-9 saat) verilir.
     function renderWhatIf(gap) {
         const el = document.getElementById('ui-whatif-card');
         if (!el) return;
         const p = gap && gap.simulator;
         if (!p) { el.style.display = 'none'; return; }
 
-        const STUDY_MAX_UI = 10, SLEEP_MIN_UI = 4, SLEEP_MAX_UI = 11;
+        const STUDY_MAX_UI = 10;
         const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
         const fmt = (v) => String(Math.round(v * 10) / 10);
-        const expected = (study, sleep) => clamp(
+        const sleep = +gap.sleep_hours;
+        const expected = (study) => clamp(
             p.intercept + p.study_effect * Math.min(study, p.study_max) + p.sleep_effect * sleep, 0, 100);
         const tier = (avg) => avg <= p.grade_bins[1] ? 0 : (avg <= p.grade_bins[2] ? 1 : 2);
-        const snap = (v) => Math.round(v * 2) / 2;
 
-        const base = { study: clamp(+gap.study_hours, 0, STUDY_MAX_UI), sleep: clamp(+gap.sleep_hours, SLEEP_MIN_UI, SLEEP_MAX_UI) };
-        const baseExp = expected(base.study, base.sleep);
-
-        const slider = (id, label, min, max, val) => `
-            <div style="margin-bottom:12px;">
-              <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
-                <span style="color:var(--color-text-secondary);">${label}</span>
-                <span><span style="color:var(--color-text-tertiary);">${fmt(val)} saat →</span>
-                      <b id="${id}-val" style="color:var(--acc-purple-fg);">${fmt(val)} saat</b></span>
-              </div>
-              <input id="${id}" type="range" min="${min}" max="${max}" step="0.5" value="${snap(val)}"
-                     style="width:100%;accent-color:#7C3AED;cursor:pointer;" aria-label="${label}">
-            </div>`;
+        const baseStudy = clamp(+gap.study_hours, 0, STUDY_MAX_UI);
+        const baseExp = expected(baseStudy);
+        const sleepNote = sleep < p.sleep_min
+            ? `😴 Uykun ${fmt(sleep)} saat — önerilen ${p.sleep_min}–${p.sleep_max} saatin altında. Çalışma süresini uykudan çalarak artırma.`
+            : (sleep <= p.sleep_max
+                ? `😴 Uykun ${fmt(sleep)} saat — önerilen ${p.sleep_min}–${p.sleep_max} saat aralığında ✓`
+                : `😴 Uykun ${fmt(sleep)} saat — önerilen aralığın üstünde.`);
 
         el.style.display = 'block';
         el.innerHTML = `
-            <div style="background:var(--color-background-primary);border:1px solid var(--acc-purple-bd);border-radius:12px;padding:16px;margin-bottom:16px;">
-              <div style="display:flex;align-items:center;gap:9px;margin-bottom:4px;">
+            <div style="background:var(--color-background-primary);border:1px solid var(--acc-purple-bd);border-radius:12px;margin-bottom:16px;overflow:hidden;">
+              <button id="wi-toggle" type="button" aria-expanded="false" aria-controls="wi-body"
+                      style="all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:14px 16px;cursor:pointer;background:var(--acc-purple-bg);">
                 <span style="font-size:20px;">🔮</span>
-                <span style="font-size:14.5px;font-weight:700;color:var(--acc-purple-fg);">Ya şöyle yaparsan?</span>
-              </div>
-              <div style="font-size:11.5px;color:var(--color-text-tertiary);margin-bottom:14px;">
-                Slider'ları oynat: benzer alışkanlıktaki öğrencilerin tipik ortalaması nasıl değişiyor?
-              </div>
-              ${slider('wi-study', 'Günlük çalışma', 0, STUDY_MAX_UI, base.study)}
-              ${slider('wi-sleep', 'Günlük uyku', SLEEP_MIN_UI, SLEEP_MAX_UI, base.sleep)}
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 12px;">
-                <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px;">
-                  <div style="font-size:11px;color:var(--color-text-tertiary);">Şu anki beklenen</div>
-                  <div style="font-size:20px;font-weight:700;color:var(--color-text-secondary);">~${fmt(baseExp)}</div>
-                  <div style="font-size:11px;color:var(--color-text-tertiary);">${fmt(clamp(baseExp + p.resid_lo, 0, 100))}–${fmt(clamp(baseExp + p.resid_hi, 0, 100))} · ${p.level_names[tier(baseExp)]}</div>
+                <span style="flex:1;">
+                  <span style="display:block;font-size:14px;font-weight:700;color:var(--acc-purple-fg);">Ya şöyle yaparsan?</span>
+                  <span style="display:block;font-size:11.5px;color:var(--acc-purple-fg);opacity:.8;">Günlük çalışma süreni değiştir, beklenen ortalamanın nasıl değiştiğini gör</span>
+                </span>
+                <span id="wi-chev" style="font-size:14px;color:var(--acc-purple-fg);transition:transform .2s;">▼</span>
+              </button>
+              <div id="wi-body" hidden style="padding:16px;">
+                <div style="margin-bottom:12px;">
+                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+                    <span style="color:var(--color-text-secondary);">Günlük çalışma</span>
+                    <span><span style="color:var(--color-text-tertiary);">${fmt(baseStudy)} saat →</span>
+                          <b id="wi-study-val" style="color:var(--acc-purple-fg);"></b></span>
+                  </div>
+                  <input id="wi-study" type="range" min="0" max="${STUDY_MAX_UI}" step="0.5" value="${Math.round(baseStudy * 2) / 2}"
+                         style="width:100%;accent-color:#7C3AED;cursor:pointer;" aria-label="Günlük çalışma saati">
                 </div>
-                <div style="background:var(--acc-purple-bg);border-radius:8px;padding:10px;">
-                  <div style="font-size:11px;color:var(--acc-purple-fg);">Yeni senaryoda beklenen</div>
-                  <div style="font-size:20px;font-weight:700;color:var(--acc-purple-fg);"><span id="wi-exp"></span> <span id="wi-delta" style="font-size:13px;"></span></div>
-                  <div id="wi-range" style="font-size:11px;color:var(--acc-purple-fg);"></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 12px;">
+                  <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px;">
+                    <div style="font-size:11px;color:var(--color-text-tertiary);">Şu anki beklenen</div>
+                    <div style="font-size:20px;font-weight:700;color:var(--color-text-secondary);">~${fmt(baseExp)}</div>
+                    <div style="font-size:11px;color:var(--color-text-tertiary);">${fmt(clamp(baseExp + p.resid_lo, 0, 100))}–${fmt(clamp(baseExp + p.resid_hi, 0, 100))} · ${p.level_names[tier(baseExp)]}</div>
+                  </div>
+                  <div style="background:var(--acc-purple-bg);border-radius:8px;padding:10px;">
+                    <div style="font-size:11px;color:var(--acc-purple-fg);">Yeni senaryoda beklenen</div>
+                    <div style="font-size:20px;font-weight:700;color:var(--acc-purple-fg);"><span id="wi-exp"></span> <span id="wi-delta" style="font-size:13px;"></span></div>
+                    <div id="wi-range" style="font-size:11px;color:var(--acc-purple-fg);"></div>
+                  </div>
                 </div>
-              </div>
-              <svg id="wi-chart" viewBox="0 0 320 130" style="width:100%;height:auto;display:block;margin-bottom:10px;" role="img"
-                   aria-label="Çalışma saatine göre beklenen not grafiği"></svg>
-              <div id="wi-notes" style="font-size:11.5px;line-height:1.6;color:var(--color-text-secondary);"></div>
-              <div style="font-size:10.5px;line-height:1.5;color:var(--color-text-tertiary);margin-top:8px;border-top:1px dashed var(--color-border-tertiary);padding-top:8px;">
-                ℹ️ Bu bir korelasyon tahmini: "bu alışkanlıktaki öğrenciler tipik olarak şunu alıyor" der,
-                notunun kesin ne olacağını söylemez. Aralık, benzer öğrencilerin ortadaki yarısıdır.
+                <svg id="wi-chart" viewBox="0 0 320 130" style="width:100%;height:auto;display:block;margin-bottom:10px;" role="img"
+                     aria-label="Çalışma saatine göre beklenen not grafiği"></svg>
+                <div id="wi-notes" style="font-size:11.5px;line-height:1.6;color:var(--color-text-secondary);"></div>
+                <div style="font-size:11.5px;line-height:1.6;color:var(--color-text-secondary);margin-top:4px;">${sleepNote}</div>
+                <div style="font-size:10.5px;line-height:1.5;color:var(--color-text-tertiary);margin-top:8px;border-top:1px dashed var(--color-border-tertiary);padding-top:8px;">
+                  ℹ️ Bu bir korelasyon tahmini: "bu alışkanlıktaki öğrenciler tipik olarak şunu alıyor" der,
+                  notunun kesin ne olacağını söylemez. Aralık, benzer öğrencilerin ortadaki yarısıdır.
+                  Uyku burada yok, çünkü verimizde uykunun nota etkisi ölçülemedi; uyku önerisi sağlık kılavuzundan gelir.
+                </div>
               </div>
             </div>`;
 
+        const toggle = document.getElementById('wi-toggle');
+        const body = document.getElementById('wi-body');
+        const chev = document.getElementById('wi-chev');
+        toggle.addEventListener('click', () => {
+            const open = body.hidden;
+            body.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+            chev.style.transform = open ? 'rotate(180deg)' : '';
+        });
+
         const studyEl = document.getElementById('wi-study');
-        const sleepEl = document.getElementById('wi-sleep');
 
         // Grafik: x = çalışma saati (0–10), y = beklenen not (0–100); bant = tipik aralık
         const W = 320, H = 130, L = 26, R = 8, T = 8, B = 20;
         const sx = (h) => L + (h / STUDY_MAX_UI) * (W - L - R);
         const sy = (v) => T + (1 - v / 100) * (H - T - B);
-        function drawChart(study, sleep) {
+        function drawChart(study) {
             const pts = [];
-            for (let h = 0; h <= STUDY_MAX_UI + 1e-9; h += 0.25) pts.push([h, expected(h, sleep)]);
+            for (let h = 0; h <= STUDY_MAX_UI + 1e-9; h += 0.25) pts.push([h, expected(h)]);
             const line = pts.map(([h, v], i) => `${i ? 'L' : 'M'}${sx(h).toFixed(1)},${sy(v).toFixed(1)}`).join('');
             const top = pts.map(([h, v]) => `${sx(h).toFixed(1)},${sy(clamp(v + p.resid_hi, 0, 100)).toFixed(1)}`);
             const bot = pts.slice().reverse().map(([h, v]) => `${sx(h).toFixed(1)},${sy(clamp(v + p.resid_lo, 0, 100)).toFixed(1)}`);
@@ -272,32 +291,26 @@
                 <text x="${(outX + W - R) / 2}" y="${T + 10}" font-size="7.5" text-anchor="middle" fill="var(--color-text-tertiary)">veri dışı</text>
                 <polygon points="${top.concat(bot).join(' ')}" fill="#7C3AED" opacity="0.13"/>
                 <path d="${line}" fill="none" stroke="#7C3AED" stroke-width="1.8"/>
-                ${dot(base.study, baseExp, 'var(--color-text-tertiary)', 3.5)}
-                ${dot(study, expected(study, sleep), '#7C3AED', 4.5)}`;
+                ${dot(baseStudy, baseExp, 'var(--color-text-tertiary)', 3.5)}
+                ${dot(study, expected(study), '#7C3AED', 4.5)}`;
         }
 
         function update() {
-            const study = +studyEl.value, sleep = +sleepEl.value;
-            const e = expected(study, sleep), d = e - baseExp;
+            const study = +studyEl.value;
+            const e = expected(study), d = e - baseExp;
             document.getElementById('wi-study-val').textContent = `${fmt(study)} saat`;
-            document.getElementById('wi-sleep-val').textContent = `${fmt(sleep)} saat`;
             document.getElementById('wi-exp').textContent = `~${fmt(e)}`;
             const deltaEl = document.getElementById('wi-delta');
             deltaEl.textContent = Math.abs(d) < 0.05 ? '' : `${d > 0 ? '▲ +' : '▼ '}${fmt(d)}`;
             deltaEl.style.color = d >= 0 ? 'var(--acc-green-fg)' : 'var(--acc-red-fg)';
             document.getElementById('wi-range').textContent =
                 `${fmt(clamp(e + p.resid_lo, 0, 100))}–${fmt(clamp(e + p.resid_hi, 0, 100))} · ${p.level_names[tier(e)]}`;
-
-            const notes = [];
-            if (study > p.study_max) notes.push(`⚠️ Veride günde ${fmt(p.study_max)} saatten fazla çalışan öğrenci yok; bu noktadan sonra tahmin artmaz ve güvenilmez.`);
-            if (sleep < p.sleep_min) notes.push(`😴 ${fmt(sleep)} saat uyku önerilen ${p.sleep_min}–${p.sleep_max} saatin altında. Uykudan çalarak çalışmak önerilmez.`);
-            else if (sleep <= p.sleep_max) notes.push(`😴 ${fmt(sleep)} saat uyku önerilen ${p.sleep_min}–${p.sleep_max} saat aralığında ✓`);
-            if (Math.abs(p.sleep_effect) < 1e-6) notes.push('Uykunun nota etkisi verimizde ölçülemedi; bu yüzden uyku slider\'ı tahmini değiştirmez. Uyku önerisi sağlık kılavuzundan gelir.');
-            document.getElementById('wi-notes').innerHTML = notes.map(n => `<div>${n}</div>`).join('');
-            drawChart(study, sleep);
+            document.getElementById('wi-notes').innerHTML = study > p.study_max
+                ? `<div>⚠️ Veride günde ${fmt(p.study_max)} saatten fazla çalışan öğrenci yok; bu noktadan sonra tahmin artmaz ve güvenilmez.</div>`
+                : '';
+            drawChart(study);
         }
         studyEl.addEventListener('input', update);
-        sleepEl.addEventListener('input', update);
         update();
     }
 

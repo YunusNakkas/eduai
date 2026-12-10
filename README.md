@@ -34,7 +34,9 @@ EduAI asks a different question: *do your habits match your results?*
 - **Learning analytics** — score trends over time (Chart.js), full analysis history
 - **Goals**, **PDF export**, **email report**
 - **Accounts** — JWT auth, email OTP verification for registration / password change / reset, account deletion
-- **Growing dataset** — every submission is appended to the training CSV
+- **Student profile clusters** — unsupervised KMeans groups students into 4 profiles; the LLM sees which profile you match and how you differ from it
+- **What-if simulator** — drag your daily study hours and watch the expected score and its range update live
+- **One-click demo** — isolated, temporary demo account with sample history (no sign-up)
 
 ## How it works
 
@@ -44,13 +46,14 @@ Browser (vanilla JS SPA + React island, Chart.js)
         ▼
 FastAPI backend
   ├─ grade level      ← average score → Low / Mid / High        (deterministic)
+  ├─ profile cluster  ← scores + habits → 1 of 4 profiles      (KMeans, unsupervised)
   ├─ habit model      ← study_hours + sleep_hours → expected score (monotonic regression)
   ├─ gap analysis     ← actual vs. expected → risk / potential / consistent
   ├─ z-score profile  ← per-subject strengths & weaknesses vs. dataset
   └─ LLM (Gemini → Groq fallback) ← prompt enriched with all of the above
         │
         ├─ PostgreSQL (Neon) / SQLite — users, analyses, goals
-        └─ StudentsPerformance_Extended.csv — grows with each submission
+        └─ StudentsPerformance_Extended.csv — training data (read-only at runtime)
 ```
 
 ## The ML story (and an honest metric)
@@ -63,6 +66,11 @@ model received as input: **label leakage**. Feature importance confirmed it: the
 So we split the problem:
 
 1. **Grade level** is simply computed from scores — no model needed, no pretending.
+   Grouping students is an **unsupervised** question, so the classifier became **KMeans clustering**:
+   4 student profiles from scores + habits, each named from its centroid
+   (e.g. *"Mid level · sleeps less"* vs. *"Mid level · sleeps more"* — similar grades, different routines).
+   Evaluated with silhouette, not F1: **0.24** — the data has weak natural cluster structure, so we treat
+   clusters as profiles to compare against, not as hard classes. Plots: [`reports/02_model/`](reports/02_model/)
 2. **Habit model** predicts the **expected average score from study and sleep hours only** — a real prediction task.
    - Linear regression; we compared Linear (R² 0.31), Poly-2 (0.30), Random Forest (0.28) and Gradient Boosting (0.26) — the simplest, most explainable model won
    - **5-fold CV: R² 0.31, MAE 9.4 points** vs. 11.4 for always predicting the mean
@@ -87,8 +95,9 @@ is exactly where useful advice lives.
 
 The dataset once contained 217 copies of the same row (`75,65,85,3.0,7.0`), which skewed the class balance;
 we deduplicated it (1292 → 1016 rows). The root cause turned out to be our own test suite: API tests posted
-sample payloads to `/api/analyze`, and every successful call appends to the training CSV. A shared pytest
-fixture (`tests/conftest.py`) now blocks those writes for every test.
+sample payloads to `/api/analyze`, and every successful call appended to the training CSV.
+We removed that write-back entirely: **user input never enters the training data** (unverified input would
+poison the models). A test and a CI step both fail if an analysis modifies the CSV.
 
 Evaluation: `python tests/habit_model_test.py` · Reports & plots: [`reports/`](reports/)
 
@@ -97,7 +106,7 @@ Evaluation: `python tests/habit_model_test.py` · Reports & plots: [`reports/`](
 | Layer | Tech |
 |---|---|
 | Backend | Python, FastAPI, SQLAlchemy, Alembic, slowapi (rate limiting) |
-| ML | scikit-learn (constrained Linear Regression, Random Forest, StandardScaler pipelines), pandas |
+| ML | scikit-learn (KMeans clustering, constrained Linear Regression, StandardScaler pipelines), pandas |
 | LLM | Google Gemini 2.5 Flash, Groq (Llama 3.3 70B) as fallback |
 | Database | PostgreSQL (Neon), SQLite fallback for local dev |
 | Auth | JWT (python-jose), bcrypt, email OTP via Gmail SMTP |
@@ -137,8 +146,9 @@ Open **http://127.0.0.1:8000**. Models are trained automatically on first use if
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest tests/test_suite.py tests/test_security.py tests/test_performans.py \
-                 tests/test_e2e.py tests/habit_model_test.py      # 107 tests, run in CI on every push
-python tests/habit_model_test.py                                  # honest habit-model evaluation report
+                 tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py   # 110 tests, run in CI on every push
+python tests/habit_model_test.py      # honest habit-model evaluation report
+python reports/generate_reports.py    # EDA, cluster plots, API benchmark (needs matplotlib, seaborn)
 ```
 
 LLM calls and email are mocked; no API keys are needed to run the tests.

@@ -79,8 +79,7 @@ def perf_client():
          patch("backend.auth._verify_otp", return_value=True), \
          patch("backend.auth.send_email", return_value=None), \
          patch("backend.app._gemini_available", return_value=True), \
-         patch("backend.app._groq_available", return_value=False), \
-         patch("backend.app.append_analyze_submission", return_value=True):
+         patch("backend.app._groq_available", return_value=False):
 
         instance = MagicMock()
         instance.generate_content.side_effect = _fake_generate
@@ -229,67 +228,3 @@ class TestEsZamanlilik:
 
         # Tüm ID'ler benzersiz
         assert len(set(idler)) == 5, "Ardışık oluşturmada çakışan ID var"
-
-
-# ══════════════════════════════════════════════
-# 3. CSV THREAD-SAFETY TESTLERİ
-# ══════════════════════════════════════════════
-
-class TestCSVThreadGuvenligi:
-
-    def test_paralel_csv_yazimi_veri_kaybetmez(self, tmp_path):
-        """20 thread aynı anda yazarsa tüm satırlar korunmalı."""
-        from backend.submission_csv import append_analyze_submission
-
-        # submission_csv yalnızca 5 kolona yazar; başlık bu 5 kolon olmalı
-        csv_file = tmp_path / "StudentsPerformance_Extended.csv"
-        header = ["math score", "physical score", "chemical score", "study_hours", "sleep_hours"]
-        with open(csv_file, "w", newline="", encoding="utf-8") as f:
-            csv.DictWriter(f, fieldnames=header).writeheader()
-
-        ortalamalar = {"mat": 75, "fiz": 65, "kim": 80}
-
-        def yaz(_):
-            return append_analyze_submission(tmp_path, ortalamalar, 3.0, 7.0)
-
-        N = 20
-        with ThreadPoolExecutor(max_workers=N) as ex:
-            sonuclar = list(ex.map(yaz, range(N)))
-
-        assert all(sonuclar), "Bazı CSV yazımları başarısız döndü"
-
-        with open(csv_file, newline="", encoding="utf-8") as f:
-            satirlar = list(csv.reader(f))
-        # Başlık + N veri satırı (boş satır filtrele)
-        satirlar = [s for s in satirlar if any(s)]
-        assert len(satirlar) == N + 1, (
-            f"Beklenen {N + 1} satır, bulunan {len(satirlar)} — veri kaybı var"
-        )
-
-    def test_paralel_csv_yazimi_veri_bozulmaz(self, tmp_path):
-        """Eş zamanlı yazımlarda satırlar karışmamalı (partial write yok)."""
-        from backend.submission_csv import append_analyze_submission
-
-        csv_file = tmp_path / "StudentsPerformance_Extended.csv"
-        header = ["math score", "physical score", "chemical score", "study_hours", "sleep_hours"]
-        with open(csv_file, "w", newline="", encoding="utf-8") as f:
-            csv.DictWriter(f, fieldnames=header).writeheader()
-
-        def yaz(i):
-            return append_analyze_submission(
-                tmp_path,
-                {"mat": i, "fiz": i, "kim": i},
-                float(i % 8),
-                float(i % 10),
-            )
-
-        N = 30
-        with ThreadPoolExecutor(max_workers=N) as ex:
-            list(ex.map(yaz, range(N)))
-
-        # Her satırın parse edilebilir olduğunu kontrol et
-        with open(csv_file, newline="", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for satir in reader:
-                assert "math score" in satir, f"Bozuk satır: {satir}"
-                assert satir["math score"].strip() != "", "Boş math score"

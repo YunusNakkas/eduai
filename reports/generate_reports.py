@@ -29,13 +29,9 @@ import matplotlib.patches as mpatches
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from sklearn.metrics import (
-    ConfusionMatrixDisplay,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-)
-from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+from sklearn.metrics import silhouette_score
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REPORTS_DIR  = PROJECT_ROOT / "reports"
@@ -47,7 +43,6 @@ for d in (EDA_DIR, MODEL_DIR, BENCH_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 CSV_PATH     = PROJECT_ROOT / "StudentsPerformance_Extended.csv"
-MODEL_PATH   = PROJECT_ROOT / "tavsiye_modeli_v4.joblib"
 FEATURE_COLS = ["math score", "physical score", "chemical score", "study_hours", "sleep_hours"]
 FEATURE_TR   = ["Matematik", "Fizik", "Kimya", "Çalışma Saati", "Uyku Saati"]
 
@@ -67,10 +62,12 @@ df["seviye"] = pd.qcut(ortalama, q=5, labels=False, duplicates="drop").astype(in
 seviye_isimleri = {0: "Seviye 0\n(En Düşük)", 1: "Seviye 1", 2: "Seviye 2\n(Orta)", 3: "Seviye 3", 4: "Seviye 4\n(En Yüksek)"}
 
 X = df[FEATURE_COLS]
-y = df["seviye"]
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.20, random_state=42, stratify=y)
 
-model_data = joblib.load(MODEL_PATH)
+import sys
+sys.path.insert(0, str(PROJECT_ROOT))
+from backend.ml_context import ensure_sklearn_model, load_model_bundle  # noqa: E402
+ensure_sklearn_model(PROJECT_ROOT)
+model_data = load_model_bundle(PROJECT_ROOT)
 pipeline   = model_data["pipeline"]
 
 # ══════════════════════════════════════════════════════════════
@@ -161,104 +158,82 @@ plt.close()
 print(f"   → {EDA_DIR}/ klasörüne 5 grafik kaydedildi.")
 
 # ══════════════════════════════════════════════════════════════
-# 2. MODEL PERFORMANS RAPORU
+# 2. PROFİL KÜMELERİ (KMeans — denetimsiz)
 # ══════════════════════════════════════════════════════════════
-print("\n[2/5] Model performans grafikleri oluşturuluyor...")
+print("\n[2/5] Profil kümesi grafikleri oluşturuluyor...")
+for old in MODEL_DIR.glob("*"):
+    old.unlink()  # eski (sınıflandırıcı) raporlarını temizle
 
-# Temiz değerlendirme: sadece train seti üzerinde eğit, test setinde ölç
-from sklearn.base import clone
-fresh_pipeline = clone(pipeline)
-fresh_pipeline.fit(X_train, y_train)
-y_pred   = fresh_pipeline.predict(X_test)
-f1_macro = f1_score(y_test, y_pred, average="macro", zero_division=0)
-labels   = sorted(y_test.unique())
+scaler   = pipeline.named_steps["scaler"]
+kmeans   = pipeline.named_steps["kmeans"]
+Xs       = scaler.transform(X)
+mapping  = model_data["cluster_mapping"]
+profiles = model_data["profiles"]
+ranks    = np.array([mapping[int(c)] for c in kmeans.predict(Xs)])
+sil      = model_data["silhouette"]
 
-# 2a. Karışıklık matrisi
-fig, ax = plt.subplots(figsize=(7, 6))
-cm = confusion_matrix(y_test, y_pred, labels=labels)
-disp = ConfusionMatrixDisplay(confusion_matrix=cm,
-                               display_labels=[f"Seviye {i}" for i in labels])
-disp.plot(ax=ax, colorbar=True, cmap="Blues")
-ax.set_title(f"Karışıklık Matrisi\n(F1 Macro: %{f1_macro*100:.2f})", fontweight="bold", fontsize=13)
+# 2a. Kümeler — PCA ile 2 boyuta indirgenmiş dağılım
+pca = PCA(n_components=2, random_state=42).fit(Xs)
+P = pca.transform(Xs)
+fig, ax = plt.subplots(figsize=(8, 6))
+for r, prof in enumerate(profiles):
+    m = ranks == r
+    ax.scatter(P[m, 0], P[m, 1], s=14, alpha=0.6, color=PALETTE[r % len(PALETTE)],
+               label=f"{prof['name']} (%{prof['share']*100:.0f})")
+C = pca.transform(scaler.transform(pd.DataFrame(
+    [[p["center"][c] for c in FEATURE_COLS] for p in profiles], columns=FEATURE_COLS)))
+ax.scatter(C[:, 0], C[:, 1], s=180, marker="X", color="#222", label="Küme merkezi")
+ev = pca.explained_variance_ratio_ * 100
+ax.set_xlabel(f"PC1 (%{ev[0]:.0f} varyans)")
+ax.set_ylabel(f"PC2 (%{ev[1]:.0f} varyans)")
+ax.set_title(f"Öğrenci Profil Kümeleri (KMeans, k={len(profiles)}, silhouette {sil:.2f})",
+             fontweight="bold", fontsize=13)
+ax.legend(fontsize=9, loc="best")
 plt.tight_layout()
-plt.savefig(MODEL_DIR / "2a_karisiklik_matrisi.png", dpi=150, bbox_inches="tight")
+plt.savefig(MODEL_DIR / "2a_profil_kumeleri.png", dpi=150, bbox_inches="tight")
 plt.close()
 
-# 2b. Sınıf bazlı F1 skoru
-f1_per = f1_score(y_test, y_pred, average=None, labels=labels, zero_division=0)
+# 2b. Küme merkezleri (profillerin tipik değerleri)
+centers = pd.DataFrame([p["center"] for p in profiles], index=[p["name"] for p in profiles])[FEATURE_COLS]
+centers.columns = FEATURE_TR
+z = (centers - X.mean().values) / X.std().values
+fig, ax = plt.subplots(figsize=(9, 3.8))
+sns.heatmap(z, annot=centers.round(1), fmt="", cmap="RdBu_r", center=0, cbar_kws={"label": "z-skoru"}, ax=ax)
+ax.set_title("Profil Merkezleri (renk: veri ortalamasına göre z-skoru)", fontweight="bold", fontsize=13)
+ax.set_ylabel("")
+plt.tight_layout()
+plt.savefig(MODEL_DIR / "2b_profil_merkezleri.png", dpi=150, bbox_inches="tight")
+plt.close()
+
+# 2c. k seçimi — silhouette (yüksek = daha ayrık kümeler)
+ks = list(range(2, 8))
+sils = [silhouette_score(Xs, KMeans(k, n_init=20, random_state=42).fit_predict(Xs)) for k in ks]
 fig, ax = plt.subplots(figsize=(8, 4))
-bars = ax.bar([f"Seviye {i}" for i in labels], f1_per * 100, color=PALETTE, edgecolor="white")
-ax.axhline(80, color="#D85A30", linestyle="--", linewidth=1.5, label="Eşik: %80")
-ax.axhline(f1_macro * 100, color="#1D9E75", linestyle="--", linewidth=1.5,
-           label=f"Makro Ort: %{f1_macro*100:.1f}")
-for bar, val in zip(bars, f1_per):
-    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.5,
-            f"%{val*100:.1f}", ha="center", va="bottom", fontsize=10, fontweight="bold")
-ax.set_ylim(0, 110)
-ax.set_title("Sınıf Bazlı F1 Skoru", fontweight="bold", fontsize=13)
-ax.set_ylabel("F1 Skoru (%)")
+ax.plot(ks, sils, marker="o", color="#378ADD")
+ax.axvline(len(profiles), color="#D85A30", linestyle="--", label=f"Seçilen k={len(profiles)}")
+for k, v in zip(ks, sils):
+    ax.text(k, v + 0.005, f"{v:.2f}", ha="center", fontsize=9)
+ax.set_xlabel("Küme sayısı (k)")
+ax.set_ylabel("Silhouette skoru")
+ax.set_title("k Seçimi — Silhouette Skoru", fontweight="bold", fontsize=13)
 ax.legend()
 plt.tight_layout()
-plt.savefig(MODEL_DIR / "2b_f1_sinif.png", dpi=150, bbox_inches="tight")
+plt.savefig(MODEL_DIR / "2c_silhouette_k.png", dpi=150, bbox_inches="tight")
 plt.close()
 
-# 2c. Feature importance
-rf = pipeline.named_steps["classifier"]
-importances = rf.feature_importances_
-sorted_idx = np.argsort(importances)[::-1]
-fig, ax = plt.subplots(figsize=(8, 4))
-bars = ax.bar(range(len(FEATURE_COLS)),
-              importances[sorted_idx] * 100,
-              color=[PALETTE[i % len(PALETTE)] for i in range(len(FEATURE_COLS))],
-              edgecolor="white")
-ax.set_xticks(range(len(FEATURE_COLS)))
-ax.set_xticklabels([FEATURE_TR[i] for i in sorted_idx])
-for bar, val in zip(bars, importances[sorted_idx]):
-    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.3,
-            f"%{val*100:.1f}", ha="center", va="bottom", fontsize=10, fontweight="bold")
-ax.set_title("Özellik Önemi (Feature Importance)", fontweight="bold", fontsize=13)
-ax.set_ylabel("Önem Oranı (%)")
-plt.tight_layout()
-plt.savefig(MODEL_DIR / "2c_feature_importance.png", dpi=150, bbox_inches="tight")
-plt.close()
+with open(MODEL_DIR / "2d_profil_ozeti.txt", "w", encoding="utf-8") as f:
+    f.write("EduAI Öğrenci Profil Kümeleri (KMeans, denetimsiz)\n")
+    f.write("=" * 50 + "\n")
+    f.write(f"k = {len(profiles)} · silhouette = {sil:.3f} · {len(df)} öğrenci\n")
+    f.write("Not: Silhouette ~0.2-0.3 → verideki doğal küme yapısı zayıf; kümeler\n")
+    f.write("     kesin sınıflar değil, benzer öğrencileri gruplayan profillerdir.\n\n")
+    for p in profiles:
+        c = p["center"]
+        f.write(f"- {p['name']} (%{p['share']*100:.1f})\n")
+        f.write(f"    Mat {c['math score']} · Fiz {c['physical score']} · Kim {c['chemical score']}"
+                f" · Çalışma {c['study_hours']} sa · Uyku {c['sleep_hours']} sa\n")
 
-# 2d. Çapraz doğrulama (asıl güvenilir metrik)
-cv_scores = cross_val_score(pipeline, X, y, cv=5, scoring="f1_macro") * 100
-fig, ax = plt.subplots(figsize=(8, 4))
-ax.bar(range(1, 6), cv_scores, color=PALETTE, edgecolor="white")
-ax.axhline(cv_scores.mean(), color="#333", linestyle="--", linewidth=1.5,
-           label=f"Ortalama: %{cv_scores.mean():.1f}")
-ax.axhline(80, color="#D85A30", linestyle="--", linewidth=1.5, label="Eşik: %80")
-for i, val in enumerate(cv_scores):
-    ax.text(i + 1, val + 0.3, f"%{val:.1f}", ha="center", va="bottom",
-            fontsize=10, fontweight="bold")
-ax.set_ylim(0, 110)
-ax.set_xticks(range(1, 6))
-ax.set_xticklabels([f"Fold {i}" for i in range(1, 6)])
-ax.set_title("5-Fold Çapraz Doğrulama F1 Skorları", fontweight="bold", fontsize=13)
-ax.set_ylabel("F1 Skoru (%)")
-ax.legend()
-plt.tight_layout()
-plt.savefig(MODEL_DIR / "2d_cv_scores.png", dpi=150, bbox_inches="tight")
-plt.close()
-
-# Sınıflandırma raporu metin dosyası
-report_text = classification_report(
-    y_test, y_pred,
-    target_names=[f"Seviye {i}" for i in labels],
-    zero_division=0,
-)
-with open(MODEL_DIR / "2e_classification_report.txt", "w", encoding="utf-8") as f:
-    f.write("EduAI Model Sınıflandırma Raporu\n")
-    f.write("=" * 45 + "\n")
-    f.write(f"F1 Macro (Temiz %80/%20 split): %{f1_macro*100:.2f}\n")
-    f.write(f"CV Ortalaması (5-fold):          %{cv_scores.mean():.2f}\n")
-    f.write(f"Test Seti: {len(X_test)} örnek (%20)\n")
-    f.write("NOT: Model üretimde tüm veriyle eğitilir;\n")
-    f.write("     bu rapordaki skor bağımsız değerlendirme içindir.\n\n")
-    f.write(report_text)
-
-print(f"   → {MODEL_DIR}/ klasörüne 4 grafik + 1 txt kaydedildi.")
+print(f"   → {MODEL_DIR}/ klasörüne 3 grafik + 1 txt kaydedildi.")
 
 # ══════════════════════════════════════════════════════════════
 # 3. API BENCHMARK (TestClient ile)
@@ -305,7 +280,9 @@ results = {}
 sys.path.insert(0, str(PROJECT_ROOT))
 with patch("backend.app.genai.GenerativeModel") as mcls, \
      patch("backend.app._pick_model_name", return_value="models/gemini-1.5-flash"), \
-     patch("backend.app.genai.configure"):
+     patch("backend.app.genai.configure"), \
+     patch("backend.app._gemini_available", return_value=True), \
+     patch("backend.app._groq_available", return_value=False):
     inst = MagicMock(); inst.generate_content.side_effect = fake_gen; mcls.return_value = inst
     from fastapi.testclient import TestClient
     from backend.app import app
@@ -358,7 +335,7 @@ print(f"   → {BENCH_DIR}/ klasörüne grafik + JSON kaydedildi.")
 # ══════════════════════════════════════════════════════════════
 print("\n[4/5] Pytest + Code Coverage çalıştırılıyor...")
 os.system(
-    f"cd '{PROJECT_ROOT}' && python3 -m pytest backend/test_suite.py "
+    f"cd '{PROJECT_ROOT}' && python3 -m pytest tests/test_suite.py "
     "--cov=backend --cov-report=html:coverage_report "
     "--html=test_report.html --self-contained-html -q 2>&1"
 )
@@ -372,15 +349,13 @@ print("\n" + "=" * 60)
 print("  OLUŞTURULAN RAPORLAR")
 print("=" * 60)
 print(f"  📊 EDA           → reports/01_eda/          (5 grafik)")
-print(f"  🤖 Model         → reports/02_model/        (4 grafik + txt)")
+print(f"  🤖 Model         → reports/02_model/        (3 grafik + txt)")
 print(f"  ⚡ Benchmark     → reports/03_benchmark/    (grafik + JSON)")
 print(f"  🧪 Test Raporu   → test_report.html")
 print(f"  📈 Coverage      → coverage_report/index.html")
 print(f"  📄 API Docs      → http://127.0.0.1:8000/docs  (sunucu açıkken)")
 print("=" * 60)
-print(f"\n  Model F1 Macro : %{f1_macro*100:.2f}")
-print(f"  CV Ortalama    : %{cv_scores.mean():.2f}")
+print(f"\n  Profil kümeleri: k={len(profiles)}, silhouette {sil:.3f}")
 print(f"  Veri Seti      : {len(df)} satır")
-print(f"  Test Seti      : {len(X_test)} örnek")
 print("=" * 60)
 print("\nTüm raporlar hazır.")

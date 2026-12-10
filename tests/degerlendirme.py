@@ -130,59 +130,42 @@ def _bearer(tok):
 def bolum_model() -> Bolum:
     b = Bolum("Model Performansı (ML)")
     try:
-        import joblib
         import pandas as pd
-        import numpy as np
-        from sklearn.model_selection import cross_val_score, train_test_split
-        from sklearn.metrics import f1_score
+        from backend.habit_model import ensure_habit_model
+        from backend.ml_context import ensure_sklearn_model, load_model_bundle
 
-        model_path = PROJECT_ROOT / "tavsiye_modeli_v4.joblib"
-        csv_path   = PROJECT_ROOT / "StudentsPerformance_Extended.csv"
-
-        if not model_path.exists():
-            b.zayif("Model dosyası mevcut", "tavsiye_modeli_v4.joblib bulunamadı")
-            return b
-        b.guclu("Model dosyası mevcut")
-
+        csv_path = PROJECT_ROOT / "StudentsPerformance_Extended.csv"
         if not csv_path.exists():
             b.zayif("Veri seti mevcut", "StudentsPerformance_Extended.csv bulunamadı")
             return b
         b.guclu("Veri seti mevcut")
-
-        data = joblib.load(model_path)
-        pipe = data["pipeline"]
-        b.guclu("Model yüklenebiliyor")
-
         df = pd.read_csv(csv_path).dropna()
-        cols = ["math score", "physical score", "chemical score", "study_hours", "sleep_hours"]
-        ortalama = df[["math score", "physical score", "chemical score"]].mean(axis=1)
-        y = pd.qcut(ortalama, q=5, labels=False, duplicates="drop").astype(int)
-        X = df[cols]
-
         if len(df) >= 300:
             b.guclu(f"Veri seti boyutu yeterli ({len(df)} satır)")
         else:
             b.zayif(f"Veri seti küçük ({len(df)} satır)", "En az 300 satır önerilir")
 
-        scores = cross_val_score(pipe, X, y, cv=5, scoring="f1_macro")
-        f1_cv = scores.mean()
-        if f1_cv >= 0.80:
-            b.guclu(f"F1 Macro (CV-5) eşik değeri aşıyor: %{f1_cv*100:.1f}")
+        # Profil kümeleri (KMeans, denetimsiz) — etiket yok, kalite silhouette ile ölçülür
+        ensure_sklearn_model(PROJECT_ROOT)
+        km = load_model_bundle(PROJECT_ROOT)
+        b.guclu(f"Profil kümeleri yüklendi (k={km['n_clusters']})")
+        if km["silhouette"] >= 0.2:
+            b.guclu(f"Kümeler ayrışıyor (silhouette {km['silhouette']:.2f})")
         else:
-            b.zayif(f"F1 Macro düşük: %{f1_cv*100:.1f}", "Hedef: ≥ %80")
+            b.zayif(f"Zayıf küme yapısı (silhouette {km['silhouette']:.2f})", "Farklı k veya özellik seti dene")
 
-        if len(set(y)) >= 4:
-            b.guclu(f"Çok sınıflı tahmin ({len(set(y))} seviye)")
+        # Alışkanlık modeli (regresyon, sızıntısız) — notlar girdi değil
+        hb = ensure_habit_model(PROJECT_ROOT)
+        if hb["cv_mae"] < hb["baseline_mae"]:
+            b.guclu(f"Alışkanlık modeli baseline'ı geçiyor (MAE {hb['cv_mae']:.1f} < {hb['baseline_mae']:.1f})")
         else:
-            b.zayif("Az sınıf sayısı", "Beş seviye (quintile) bekleniyor")
-
-        if len(cols) >= 5:
-            b.guclu(f"{len(cols)} özellik kullanılıyor")
-        if len(cols) < 8:
-            b.zayif(
-                "Özellik seti genişletilebilir",
-                "Cinsiyet, hazırlık kursu, ebeveyn eğitim gibi alanlar eklenerek model zenginleştirilebilir",
-            )
+            b.zayif("Alışkanlık modeli baseline'ı geçemiyor", f"MAE {hb['cv_mae']:.1f}")
+        if all(v >= 0 for v in hb["effects"].values()):
+            b.guclu("Monotonluk kısıtı: alışkanlık artışı asla daha düşük tahmin vermiyor")
+        b.zayif(
+            "Özellik seti dar (5 sütun)",
+            "Alışkanlık modeli R² ~0.31 — gerçek öğrenci verisi ve yeni özelliklerle zenginleştirilebilir",
+        )
 
     except Exception as e:
         b.zayif("Model değerlendirme hatası", str(e))

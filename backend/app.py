@@ -33,7 +33,6 @@ from .database import get_db, init_db
 from .gap_analysis import analyze_gap, gap_context_paragraph
 from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
 from .models import Analysis, Goal, User
-from .submission_csv import append_analyze_submission
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _BACKEND_DIR = Path(__file__).resolve().parent
@@ -386,12 +385,7 @@ def analyze(
             detail="Model yanıtı JSON olarak çözülemedi; tekrar deneyin.",
         ) from e
 
-    submission_logged = append_analyze_submission(
-        PROJECT_ROOT,
-        ortalamalar,
-        body.rutinler.calisma,
-        body.rutinler.uyku,
-    )
+    # Kullanıcı girdileri eğitim verisine (CSV) YAZILMAZ: doğrulanmamış veri modeli kirletir.
 
     # Giriş yapmış kullanıcı için analizi Raporlar'da göstermek üzere kaydet
     if user is not None:
@@ -417,7 +411,6 @@ def analyze(
         "model": model_name,
         "sklearn": sk_meta,
         "gap": gap,
-        "submission_logged": submission_logged,
     }
 
 

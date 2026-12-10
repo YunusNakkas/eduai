@@ -1,0 +1,14 @@
+EduAI Öğrenci Profil Kümeleri (KMeans, denetimsiz)
+==================================================
+k = 4 · silhouette = 0.238 · 1028 öğrenci
+Not: Silhouette ~0.2-0.3 → verideki doğal küme yapısı zayıf; kümeler
+     kesin sınıflar değil, benzer öğrencileri gruplayan profillerdir.
+
+- Temel seviye · az çalışan (%23.7)
+    Mat 48.0 · Fiz 50.5 · Kim 48.4 · Çalışma 2.2 sa · Uyku 8.4 sa
+- Orta seviye · daha az uyuyan (%24.8)
+    Mat 64.8 · Fiz 67.5 · Kim 67.4 · Çalışma 3.6 sa · Uyku 7.0 sa
+- Orta seviye · daha çok uyuyan (%27.3)
+    Mat 69.1 · Fiz 72.2 · Kim 71.1 · Çalışma 3.2 sa · Uyku 8.8 sa
+- Üst seviye · çok çalışan (%24.1)
+    Mat 82.9 · Fiz 85.8 · Kim 85.0 · Çalışma 4.7 sa · Uyku 7.6 sa

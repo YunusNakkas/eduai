@@ -8,7 +8,7 @@
 
 ## Özellikler
 
-- **Performans Analizi** — Matematik, Fizik, Kimya notları ve günlük rutin (uyku/çalışma saati) girilir; scikit-learn Random Forest modeli z-skor profili çıkarır, Google Gemini ile detaylı tavsiyeler üretilir
+- **Performans Analizi** — Matematik, Fizik, Kimya notları ve günlük rutin (uyku/çalışma saati) girilir; scikit-learn KMeans ile öğrenci profil kümesi ve z-skor profili çıkarılır, alışkanlık modeli beklenen notu tahmin eder, Google Gemini ile detaylı tavsiyeler üretilir
 - **Kişiselleştirilmiş Öğrenme Yolu** — Öğrenci profiline göre 4 haftalık, ders bazlı görev planı
 - **Öğrenme Analitiği** — Chart.js ile zaman içindeki not trendleri, ilk analizden bu yana değişim
 - **Geçmiş Analizler** — Tüm analizler ve Gemini tavsiyeleri veritabanında saklanır, geçmişe dönük incelenebilir
@@ -26,7 +26,7 @@
 | Backend | FastAPI, Python |
 | Veritabanı | PostgreSQL (Neon) + SQLAlchemy ORM + Alembic |
 | Kimlik Doğrulama | JWT (python-jose) + bcrypt (passlib) |
-| Makine Öğrenmesi | scikit-learn (Random Forest, StandardScaler) |
+| Makine Öğrenmesi | scikit-learn (KMeans, kısıtlı Linear Regression, StandardScaler) |
 | Yapay Zeka | Google Gemini API (gemini-2.5-flash) |
 | Frontend | Vanilla JS SPA, Chart.js, html2pdf.js |
 | Güvenlik | Rate limiting (slowapi), CORS, rotating logger |
@@ -95,8 +95,9 @@ Tarayıcıda aç: **http://127.0.0.1:8000**
 │   ├── auth.py             # JWT kimlik doğrulama, kayıt/giriş/şifre sıfırlama
 │   ├── models.py           # SQLAlchemy modelleri (User, Goal, Analysis, PasswordResetToken)
 │   ├── database.py         # Veritabanı bağlantısı (PostgreSQL/SQLite)
-│   ├── ml_context.py       # scikit-learn model eğitimi, yükleme, z-skor analizi
-│   ├── submission_csv.py   # Thread-safe CSV ekleme
+│   ├── ml_context.py       # KMeans profil kümeleri + z-skor analizi
+│   ├── habit_model.py      # Alışkanlık → beklenen not (monotonik regresyon)
+│   ├── gap_analysis.py     # Gerçek vs beklenen not fark analizi
 │   ├── email_utils.py      # SMTP e-posta gönderimi (şifre sıfırlama)
 │   ├── logger.py           # Dönen dosya logger (logs/app.log)
 │   └── requirements.txt
@@ -109,7 +110,8 @@ Tarayıcıda aç: **http://127.0.0.1:8000**
 ├── 404.html                # Hata sayfası
 ├── style.css               # Uygulama stilleri
 ├── StudentsPerformance_Extended.csv  # Eğitim verisi (her analizle büyür)
-├── tavsiye_modeli_v4.joblib          # Eğitilmiş ML modeli
+├── profil_kumeleri.joblib            # KMeans profil kümeleri
+├── aliskanlik_modeli.joblib          # Alışkanlık regresyon modeli
 └── local.env               # Gizli anahtarlar (git'e eklenmez)
 ```
 
@@ -117,11 +119,11 @@ Tarayıcıda aç: **http://127.0.0.1:8000**
 
 ## ML Modeli
 
-- **Algoritma:** Random Forest (300 ağaç, dengeli sınıf ağırlıkları) + StandardScaler Pipeline
-- **Etiketler:** 3 dersin ortalama puanına göre 5 beşlik dilim (0–4)
-- **Tahmin akışı:** `ensure_sklearn_model()` → `ml_context_paragraph()` → z-skor analizi → Gemini prompt'una eklenir
-- **Otomatik yeniden eğitim:** `tavsiye_modeli_v4.joblib` silinirse ilk `/api/analyze` çağrısında CSV'den yeniden eğitilir
-- **Büyüyen veri:** Her başarılı analiz CSV'ye yeni satır ekler (`test preparation course = "eduai_web"` işaretli)
+- **Profil kümeleri (denetimsiz):** KMeans (k=4) + StandardScaler; 3 not + çalışma + uyku. Etiket yok; kalite silhouette ile ölçülür (0.24). Her küme merkezinden otomatik adlandırılır (örn. "Orta seviye · daha az uyuyan").
+- **Alışkanlık modeli:** `LinearRegression(positive=True)` ile sadece çalışma+uyku saatinden beklenen not ortalaması (CV R² 0.31, MAE 9.4). Monotonluk kısıtı: daha çok çalışma/uyku asla daha düşük tahmin vermez.
+- **Akış:** `ensure_sklearn_model()` → `ml_context_paragraph()` (profil + z-skor) ve `analyze_gap()` (gerçek vs beklenen) → LLM prompt'una eklenir
+- **Otomatik yeniden eğitim:** `.joblib` dosyaları silinirse ilk `/api/analyze` çağrısında CSV'den yeniden eğitilir
+- **Veri:** Kullanıcı girdileri eğitim CSV'sine **yazılmaz** (doğrulanmamış veri modeli kirletir)
 
 ---
 
@@ -158,7 +160,9 @@ Tarayıcıda aç: **http://127.0.0.1:8000**
 ## Test
 
 ```bash
-python tests/model_test_f1.py       # ML modeli çapraz doğrulama F1 raporu
-python tests/test_round.py          # Not yuvarlama testleri
-python -m pytest tests/test_performance.py    # Backend performans testleri
+pip install -r requirements-dev.txt
+python -m pytest tests/test_suite.py tests/test_security.py tests/test_performans.py \
+                 tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py
+python tests/habit_model_test.py      # Alışkanlık modeli değerlendirme raporu
+python reports/generate_reports.py    # EDA, küme grafikleri, API benchmark
 ```

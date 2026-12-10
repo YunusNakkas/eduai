@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**EduAI** — A student performance analysis web app. The user enters math/physics/chemistry scores and daily study/sleep hours; the backend runs a scikit-learn Random Forest model for z-score profiling, then sends enriched context to Google Gemini to generate structured JSON advice. Results are rendered in a browser UI and each submission is appended to the training CSV.
+**EduAI** — A student performance analysis web app. The user enters math/physics/chemistry scores and daily study/sleep hours; the backend assigns a KMeans student-profile cluster + z-score profile, predicts the habit-based expected score (constrained linear regression) for gap analysis, then sends enriched context to the LLM (Gemini, Groq fallback) to generate structured JSON advice. User submissions are NOT written to the training CSV.
 
 ## Running the Backend
 
@@ -27,10 +27,10 @@ Both files must be plain text (not `.rtf`). Use TextEdit → Format → Make Pla
 
 ## ML Model
 
-- **File:** `tavsiye_modeli_v4.joblib` (project root)
-- **Training:** Auto-triggered on first `/api/analyze` call if the `.joblib` is missing, using `StudentsPerformance_Extended.csv`
-- **Algorithm:** Random Forest (300 trees, balanced class weights) with `StandardScaler` in a Pipeline; labels = quintile bins (0–4) of the average academic score
-- **Prediction flow:** `ensure_sklearn_model()` → `ml_context_paragraph()` → z-score analysis → paragraph injected into Gemini prompt
+- **Profile clusters:** `backend/ml_context.py` → `profil_kumeleri.joblib`. KMeans (k=4, unsupervised) on 3 scores + study + sleep; clusters ordered by average score and auto-named from centroids. Evaluated with silhouette (~0.24), not F1. (Replaced a Random Forest quintile classifier that had label leakage.)
+- **Habit model:** `backend/habit_model.py` → `aliskanlik_modeli.joblib`. `LinearRegression(positive=True)` predicting average score from study+sleep only (CV R² ~0.31). Feeds `gap_analysis.py` and the what-if simulator.
+- **Training:** Both auto-train on first `/api/analyze` if the `.joblib` is missing or has an old `kind`.
+- **Flow:** `ensure_sklearn_model()` → `ml_context_paragraph()` + `analyze_gap()` → paragraphs injected into the LLM prompt
 
 ## Architecture
 
@@ -38,17 +38,17 @@ Both files must be plain text (not `.rtf`). Use TextEdit → Format → Make Pla
 index.html + style.css + js/app.js   ← Browser SPA (vanilla JS)
         ↕  POST /api/analyze (JSON)
 backend/app.py                        ← FastAPI; validates input, builds prompt, calls Gemini
-backend/ml_context.py                 ← sklearn model train/load + z-score paragraphs
-backend/submission_csv.py             ← Thread-safe CSV append of each web submission
-StudentsPerformance_Extended.csv      ← Dataset + grows with each submission
-tavsiye_modeli_v4.joblib              ← Serialized Pipeline; auto-rebuilt if deleted
+backend/ml_context.py                 ← KMeans profile clusters + z-score paragraphs
+backend/habit_model.py, gap_analysis.py ← expected-score regression + gap analysis
+StudentsPerformance_Extended.csv      ← Training data (read-only at runtime)
+profil_kumeleri.joblib, aliskanlik_modeli.joblib ← auto-rebuilt if deleted
 ```
 
 The FastAPI app also serves `index.html`, `style.css`, and `js/` statically so the whole app runs from one origin (`http://127.0.0.1:8000`).
 
-## CSV Growth Loop
+## Training Data
 
-Every successful `/api/analyze` call appends one row to `StudentsPerformance_Extended.csv` with `test preparation course = "eduai_web"` as a marker. This means the training data grows over time. Delete the `.joblib` file to force retraining on the updated dataset.
+`/api/analyze` never writes to `StudentsPerformance_Extended.csv` (the old write-back loop let test payloads and unverified input poison the data). CI fails if tests modify the CSV.
 
 ## Installing Dependencies
 
@@ -62,10 +62,11 @@ pip install -r backend/requirements.txt
 All tests live under `tests/` at project root. Run from project root:
 
 ```bash
-python tests/model_test_f1.py                 # F1 report for the sklearn model
-python tests/test_round.py                    # Ad-hoc round/scoring tests
-python -m pytest tests/test_performance.py    # Backend performance tests
-python -m pytest tests/test_suite.py -v       # Full backend test suite
+pip install -r requirements-dev.txt
+python -m pytest tests/test_suite.py tests/test_security.py tests/test_performans.py \
+                 tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py   # what CI runs
+python tests/habit_model_test.py              # habit-model evaluation report
+python reports/generate_reports.py            # EDA + cluster plots (needs matplotlib/seaborn)
 ```
 
 ## Key Files
@@ -73,7 +74,9 @@ python -m pytest tests/test_suite.py -v       # Full backend test suite
 | File | Purpose |
 |---|---|
 | `backend/app.py` | FastAPI app, Gemini integration, prompt builder |
-| `backend/ml_context.py` | Model training, loading, z-score logic |
-| `backend/submission_csv.py` | Thread-safe CSV append |
+| `backend/ml_context.py` | KMeans profile clusters, z-score logic |
+| `backend/habit_model.py` | Expected-score regression (monotonic) |
+| `backend/gap_analysis.py` | Actual vs expected gap + what-if params |
+| `backend/demo.py` | One-click demo accounts |
 | `students_performance_starter.py` | Standalone CLI version (legacy; hardcoded key) |
 | `recommendation/` | Older design docs and model artifacts (not used by the web backend) |

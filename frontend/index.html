@@ -97,17 +97,18 @@
     </div>
 
     <div class="rpanel">
-      <div style="padding:14px 20px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;gap:12px; flex-shrink:0; background:var(--color-background-primary);">
+      <div style="padding:14px 20px;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;gap:8px;flex-wrap:wrap; flex-shrink:0; background:var(--color-background-primary);">
         <div style="width:30px;height:30px;border-radius:8px;background:#1D9E75;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="white"><path d="M8 1a7 7 0 100 14A7 7 0 008 1zM6.5 6a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0zm-1 5.5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5h-5z"/></svg>
         </div>
-        <div style="flex:1;">
+        <div style="flex:1;min-width:180px;">
           <div style="font-size:14px;font-weight:600;color:var(--color-text-primary);">Yapay Zeka Tavsiye Raporu</div>
           <div style="font-size:12px;color:var(--color-text-tertiary);">Öğrenci durumuna göre gerçek zamanlı analiz</div>
         </div>
-        <button id="pathBtn" style="display:none; padding:8px 16px; background:#ede9fe; color:#6d28d9; border:1px solid #c4b5fd; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📚 Öğrenme Yolum</button>
-        <button id="pdfBtn" style="display:none; padding:8px 16px; background:#e1f5ee; color:#0f6e56; border:1px solid #9fe1cb; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📄 PDF İndir</button>
-        <button id="mailBtn" style="display:none; padding:8px 16px; background:#e6f1fb; color:#185fa5; border:1px solid #aacdf3; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📧 Raporu Mail At</button>
+        <button id="whatIfBtn" style="display:none; padding:8px 14px; background:#fdf4ff; color:#9333ea; border:1px solid #e9d5ff; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">🔮 Ya Şöyle Yaparsan?</button>
+        <button id="pathBtn" style="display:none; padding:8px 14px; background:#ede9fe; color:#6d28d9; border:1px solid #c4b5fd; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📚 Öğrenme Yolum</button>
+        <button id="pdfBtn" style="display:none; padding:8px 14px; background:#e1f5ee; color:#0f6e56; border:1px solid #9fe1cb; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📄 PDF İndir</button>
+        <button id="mailBtn" style="display:none; padding:8px 14px; background:#e6f1fb; color:#185fa5; border:1px solid #aacdf3; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; transition:0.2s;">📧 Raporu Mail At</button>
       </div>
 
       <div id="ai-sonuc-alani" class="rarea" style="opacity: 0.5; pointer-events: none;">
@@ -117,6 +118,9 @@
 
         <!-- Fark analizi: not-seviyesi vs alışkanlık-seviyesi (JS doldurur) -->
         <div id="ui-gap-card" style="display:none;"></div>
+
+        <!-- Çapraz ders teşhisi + kişisel geçmiş trendi (JS doldurur) -->
+        <div id="ui-insights-card" style="display:none;"></div>
 
         <div id="ui-ilerleme-dcard" class="dcard">
           <div class="ahead" style="background:var(--color-background-secondary);"><span style="color:var(--color-text-secondary);">Ders Performans Çubukları</span></div>
@@ -151,9 +155,6 @@
             <div id="ui-calisma-trend" class="dtrend" style="color:var(--color-text-tertiary);">--</div>
           </div>
         </div>
-
-        <!-- What-if simülatörü: önce notlar görünür; kutuya tıklayınca açılır (JS doldurur) -->
-        <div id="ui-whatif-card" style="display:none;"></div>
 
         <div class="acard">
           <div class="ahead" style="background:var(--acc-green-bg);border-color:var(--acc-green-bd);">
@@ -312,6 +313,6 @@
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
 <script type="text/babel" src="js/react-island.jsx?v=2"></script>
-<script src="js/app.js?v=16"></script>
+<script src="js/app.js?v=21"></script>
 </body>
 </html>

@@ -65,7 +65,7 @@ X = df[FEATURE_COLS]
 
 import sys
 sys.path.insert(0, str(PROJECT_ROOT))
-from backend.ml_context import ensure_sklearn_model, load_model_bundle  # noqa: E402
+from backend.ml_context import CLUSTER_COLS, cluster_features, ensure_sklearn_model, load_model_bundle  # noqa: E402
 ensure_sklearn_model(PROJECT_ROOT)
 model_data = load_model_bundle(PROJECT_ROOT)
 pipeline   = model_data["pipeline"]
@@ -166,7 +166,8 @@ for old in MODEL_DIR.glob("*"):
 
 scaler   = pipeline.named_steps["scaler"]
 kmeans   = pipeline.named_steps["kmeans"]
-Xs       = scaler.transform(X)
+Xc       = cluster_features(X)
+Xs       = scaler.transform(Xc)
 mapping  = model_data["cluster_mapping"]
 profiles = model_data["profiles"]
 ranks    = np.array([mapping[int(c)] for c in kmeans.predict(Xs)])
@@ -181,7 +182,7 @@ for r, prof in enumerate(profiles):
     ax.scatter(P[m, 0], P[m, 1], s=14, alpha=0.6, color=PALETTE[r % len(PALETTE)],
                label=f"{prof['name']} (%{prof['share']*100:.0f})")
 C = pca.transform(scaler.transform(pd.DataFrame(
-    [[p["center"][c] for c in FEATURE_COLS] for p in profiles], columns=FEATURE_COLS)))
+    [[p["center"][c] for c in CLUSTER_COLS] for p in profiles], columns=CLUSTER_COLS)))
 ax.scatter(C[:, 0], C[:, 1], s=180, marker="X", color="#222", label="Küme merkezi")
 ev = pca.explained_variance_ratio_ * 100
 ax.set_xlabel(f"PC1 (%{ev[0]:.0f} varyans)")

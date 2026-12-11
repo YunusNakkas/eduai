@@ -25,6 +25,7 @@ from .habit_model import (
     SLEEP_MAX,
     SLEEP_MIN,
     ensure_habit_model,
+    expected_range,
     expected_score,
     grade_tier_from_avg,
     simulator_params,
@@ -44,10 +45,10 @@ def _round_up_half(x: float) -> float:
     return _m.ceil(x * 2) / 2
 
 
-def _verdict_key(resid: float, lo: float, hi: float, grade_tier: int) -> str:
-    if resid > hi:
+def _verdict_key(avg: float, lo: float, hi: float, grade_tier: int) -> str:
+    if avg > hi:
         return "risk"
-    if resid < lo:
+    if avg < lo:
         return "potansiyel"
     return {2: "uyumlu_yuksek", 1: "uyumlu_orta", 0: "uyumlu_dusuk"}[grade_tier]
 
@@ -135,17 +136,16 @@ def analyze_gap(
     """Gerçek ve beklenen ortalamayı kıyaslar, kişiselleştirilmiş fark analizi döndürür."""
     bundle = ensure_habit_model(project_root)
     bins = bundle["grade_bins"]
-    q = bundle["resid_q"]
     effect = bundle["effects"]["study_hours"]
 
     avg = (math + physical + chemical) / 3.0
     expected = expected_score(bundle, study_hours, sleep_hours)
     resid = avg - expected
-    rng = (max(expected + q[25], 0.0), min(expected + q[75], 100.0))
+    rng = expected_range(bundle, study_hours, sleep_hours)
 
     grade_tier = grade_tier_from_avg(avg, bins)
     habit_tier = grade_tier_from_avg(expected, bins)
-    key = _verdict_key(resid, q[25], q[75], grade_tier)
+    key = _verdict_key(avg, rng[0], rng[1], grade_tier)
 
     study_tgt = _study_target(key, study_hours, avg, expected, effect, bins, bundle["study_max"])
     sleep_tgt, sleep_note = _sleep_advice(sleep_hours)
@@ -173,7 +173,11 @@ def analyze_gap(
         "study_hours": study_hours,
         "sleep_hours": sleep_hours,
         "target": {"study": study_tgt, "sleep": sleep_tgt},
-        "model": {"cv_r2": round(bundle["cv_r2"], 3), "cv_mae": round(bundle["cv_mae"], 2)},
+        "model": {
+            "cv_r2": round(bundle["cv_r2"], 3),
+            "cv_mae": round(bundle["cv_mae"], 2),
+            "cv_iqr_coverage": round(bundle["cv_iqr_coverage"], 3),
+        },
         "simulator": simulator_params(bundle),
     }
 

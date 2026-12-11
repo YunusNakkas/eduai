@@ -145,9 +145,10 @@ class TestProfilKumeleri:
         assert len(df) >= 100, f"Veri seti çok küçük: {len(df)} satır"
 
     def test_silhouette_kayitli_degerle_tutarli(self, model_data, dataset):
+        from backend.ml_context import cluster_features
         X, _ = dataset
         pipe = model_data["pipeline"]
-        Xs = pipe.named_steps["scaler"].transform(X)
+        Xs = pipe.named_steps["scaler"].transform(cluster_features(X))
         sil = silhouette_score(Xs, pipe.named_steps["kmeans"].predict(Xs))
         assert sil > 0.15, f"Kümeler anlamsız: silhouette {sil:.3f}"
         assert abs(sil - model_data["silhouette"]) < 0.02
@@ -163,12 +164,14 @@ class TestProfilKumeleri:
         assert avgs == sorted(avgs)
 
     def test_atama_kararli(self, model_data):
-        """Aynı öğrenci her zaman aynı profile, uç öğrenciler uç profillere atanmalı."""
+        """Aynı öğrenci her zaman aynı profile, uç ve dengesiz öğrenciler beklenen profillere atanmalı."""
         from backend.ml_context import assign_profile
         low = {"math score": 35, "physical score": 38, "chemical score": 36, "study_hours": 1.5, "sleep_hours": 8.0}
-        high = {"math score": 92, "physical score": 94, "chemical score": 93, "study_hours": 5.0, "sleep_hours": 7.5}
+        imbalanced = {"math score": 45, "physical score": 80, "chemical score": 75, "study_hours": 3.0, "sleep_hours": 8.0}
+        high_rested = {"math score": 92, "physical score": 94, "chemical score": 93, "study_hours": 5.0, "sleep_hours": 8.5}
         assert assign_profile(model_data, low)[0] == 0
-        assert assign_profile(model_data, high)[0] == len(model_data["profiles"]) - 1
+        assert "dengesiz" in assign_profile(model_data, imbalanced)[1]["name"]
+        assert assign_profile(model_data, high_rested)[0] == len(model_data["profiles"]) - 1
         assert assign_profile(model_data, low) == assign_profile(model_data, low)
 
 

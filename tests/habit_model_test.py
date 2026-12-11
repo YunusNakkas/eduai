@@ -25,6 +25,7 @@ from backend.habit_model import (  # noqa: E402
     average_score,
     build_pipeline,
     ensure_habit_model,
+    expected_range,
     expected_score,
     per_hour_effects,
     simulator_params,
@@ -78,12 +79,28 @@ def test_gap_verdicts():
 
 
 def test_simulator_matches_backend():
-    """Tarayıcıdaki what-if formülü, backend'in expected_score()'u ile aynı sonucu vermeli."""
+    """Tarayıcıdaki what-if formülü, backend'in expected_score() ve expected_range() ile aynı sonucu vermeli."""
     bundle = ensure_habit_model(PROJECT_ROOT)
     p = simulator_params(bundle)
     for study, sleep in ((0, 6), (2.5, 7.5), (4, 9), (12, 8)):
-        js = p["intercept"] + p["study_effect"] * min(study, p["study_max"]) + p["sleep_effect"] * sleep
-        assert abs(min(max(js, 0), 100) - expected_score(bundle, study, sleep)) < 0.01
+        s = min(max(study, 0), p["study_max"])
+        js = min(max(p["intercept"] + p["study_effect"] * s + p["sleep_effect"] * sleep, 0), 100)
+        assert abs(js - expected_score(bundle, study, sleep)) < 0.01
+        lo = min(min(max(p["q25_intercept"] + p["q25_slope"] * s, 0), 100), js)
+        hi = max(min(max(p["q75_intercept"] + p["q75_slope"] * s, 0), 100), js)
+        b_lo, b_hi = expected_range(bundle, study, sleep)
+        assert abs(lo - b_lo) < 0.01 and abs(hi - b_hi) < 0.01
+
+
+def test_quantile_band_calibrated_and_narrows():
+    """Kantil bandı CV'de ~%50 kapsamalı ve çalışma saati arttıkça daralmalı (heteroskedastik)."""
+    bundle = ensure_habit_model(PROJECT_ROOT)
+    assert 0.44 <= bundle["cv_iqr_coverage"] <= 0.56
+    lo1, hi1 = expected_range(bundle, 1.0, 8.0)
+    lo6, hi6 = expected_range(bundle, 6.0, 8.0)
+    assert lo1 <= expected_score(bundle, 1.0, 8.0) <= hi1
+    assert lo6 <= expected_score(bundle, 6.0, 8.0) <= hi6
+    assert (hi6 - lo6) < (hi1 - lo1)
 
 
 def main() -> None:
@@ -104,8 +121,12 @@ def main() -> None:
     print("\n📐 Saat başına etki (monotonluk kısıtlı)")
     for f, v in per_hour_effects(pipe).items():
         print(f"   {f:12s}: {v:+.2f} puan / saat")
-    q = bundle["resid_q"]
-    print(f"\n📏 Benzer alışkanlıktakilerin yarısı: beklenen {q[25]:+.1f} / {q[75]:+.1f} puan aralığında")
+    q25, q75 = bundle["q25"], bundle["q75"]
+    lo1, hi1 = expected_range(bundle, 1.0, 8.0)
+    lo6, hi6 = expected_range(bundle, 6.0, 8.0)
+    print(f"\n📏 Koşullu %25-%75 kantil bandı (5-fold CV kapsama: %{bundle['cv_iqr_coverage']*100:.1f})")
+    print(f"   q25 = {q25['intercept']:.1f} + {q25['slope']:.2f}·çalışma  |  q75 = {q75['intercept']:.1f} + {q75['slope']:.2f}·çalışma")
+    print(f"   1 saat → {lo1:.1f}-{hi1:.1f} (genişlik {hi1-lo1:.1f})  ·  6 saat → {lo6:.1f}-{hi6:.1f} (genişlik {hi6-lo6:.1f})")
     print("\n✅ R² orta düzeyse normaldir — alışkanlıklar başarıyı kısmen açıklar.")
 
 

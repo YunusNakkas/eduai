@@ -29,8 +29,10 @@ from .auth import ALGORITHM, SECRET_KEY, get_current_user, reject_demo, router a
 from .email_sender import EmailConfigError, EmailSendError, send_report_email
 from .llm import LLMError, groq_generate
 from .logger import logger
+from .cross_subject import cross_subject_paragraph, diagnose_subjects
 from .database import get_db, init_db
 from .gap_analysis import analyze_gap, gap_context_paragraph
+from .history_model import analyze_history, history_context_paragraph, records_from_orm
 from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
 from .models import Analysis, Goal, User
 
@@ -370,7 +372,49 @@ def analyze(
     except Exception as e:  # model yok / tahmin hatası — fark analizi opsiyonel
         logger.warning("Fark analizi atlandı: %s", e)
 
-    prompt_extra = f"{ml_extra}\n{gap_context_paragraph(gap)}" if gap else ml_extra
+    # Çapraz ders teşhisi: her dersi diğer iki dersten tahmin edip ders-özel açığı saptar.
+    cross_subject = None
+    try:
+        cross_subject = diagnose_subjects(
+            PROJECT_ROOT,
+            ortalamalar["mat"], ortalamalar["fiz"], ortalamalar["kim"],
+        )
+    except Exception as e:
+        logger.warning("Çapraz ders teşhisi atlandı: %s", e)
+
+    # Kişisel geçmiş & trend modeli (giriş yapmış kullanıcının kendi geçmiş kayıtları + mevcut analiz)
+    history_trend = None
+    genel_ort_now = int(round((ortalamalar["mat"] + ortalamalar["fiz"] + ortalamalar["kim"]) / 3))
+    if user is not None:
+        try:
+            past_rows = (
+                db.query(Analysis)
+                .filter(Analysis.user_id == user.id)
+                .order_by(Analysis.created_at.asc())
+                .all()
+            )
+            hist_records = records_from_orm(past_rows)
+            hist_records.append({
+                "mat": float(ortalamalar["mat"]),
+                "fiz": float(ortalamalar["fiz"]),
+                "kim": float(ortalamalar["kim"]),
+                "genel": float(genel_ort_now),
+                "uyku": float(body.rutinler.uyku),
+                "calisma": float(body.rutinler.calisma),
+            })
+            history_trend = analyze_history(hist_records)
+        except Exception as e:
+            logger.warning("Kişisel trend analizi atlandı: %s", e)
+
+    extra_blocks = [ml_extra]
+    if gap:
+        extra_blocks.append(gap_context_paragraph(gap))
+    if cross_subject:
+        extra_blocks.append(cross_subject_paragraph(cross_subject))
+    hist_para = history_context_paragraph(history_trend)
+    if hist_para:
+        extra_blocks.append(hist_para)
+    prompt_extra = "\n".join(extra_blocks)
     prompt = _build_prompt(body.notlar, body.rutinler, ortalamalar, prompt_extra)
 
     raw, model_name = _generate_raw(prompt)
@@ -411,6 +455,8 @@ def analyze(
         "model": model_name,
         "sklearn": sk_meta,
         "gap": gap,
+        "cross_subject": cross_subject,
+        "history_trend": history_trend,
     }
 
 
@@ -485,7 +531,8 @@ def analytics(user: User = Depends(get_current_user), db: Session = Depends(get_
             "calisma": r.calisma,
             "ai": ai,
         })
-    return {"analyses": analyses}
+    trend = analyze_history(records_from_orm(rows))
+    return {"analyses": analyses, "trend": trend}
 
 
 # ── HEDEFLER ──────────────────────────────────────────

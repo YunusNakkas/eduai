@@ -182,135 +182,324 @@
             </div>`;
     }
 
-    // ── What-if simülatörü ────────────────────────────────────────────────
-    // Model lineer olduğu için backend katsayıları gönderir; hesap tarayıcıda anında yapılır.
-    // Formül backend/habit_model.py expected_score() ile aynıdır (test: test_simulator_matches_backend).
-    // Kapalı bir kutu olarak gelir; öğrenci önce kendi notlarını görür, isterse tıklayıp açar.
-    // Uyku slider'ı yok: veride uykunun nota etkisi ölçülemedi (katsayı 0) — uyku sabit tutulur,
-    // uyku önerisi ayrı bir not olarak kılavuzdan (7-9 saat) verilir.
-    function renderWhatIf(gap) {
-        const el = document.getElementById('ui-whatif-card');
+    // Çapraz ders teşhisi + kişisel geçmiş trendi kartı
+    function renderInsightsCard(cross, trend) {
+        const el = document.getElementById('ui-insights-card');
         if (!el) return;
+        const blocks = [];
+
+        if (cross && cross.subjects) {
+            const isGap = cross.verdict === 'ders_ozel_eksik';
+            const isStrong = cross.verdict === 'one_cikan_ders';
+            const accent = isGap
+                ? { bg: 'var(--acc-red-bg)', bd: 'var(--acc-red-bd)', fg: 'var(--acc-red-fg)', icon: '🎯' }
+                : (isStrong
+                    ? { bg: 'var(--acc-blue-bg)', bd: 'var(--acc-blue-bd)', fg: 'var(--acc-blue-fg)', icon: '⭐' }
+                    : { bg: 'var(--color-background-primary)', bd: 'var(--color-border-tertiary)', fg: 'var(--color-text-primary)', icon: '⚖️' });
+
+            const chips = ['mat', 'fiz', 'kim'].map(k => {
+                const s = cross.subjects[k];
+                if (!s) return '';
+                const sign = s.residual >= 0 ? '+' : '';
+                const chipColor = s.status === 'kritik_eksik'
+                    ? 'var(--acc-red-fg)'
+                    : (s.status === 'cok_guclu' ? 'var(--acc-green-fg)' : 'var(--color-text-secondary)');
+                const chipBg = s.status === 'kritik_eksik'
+                    ? 'var(--acc-red-bg)'
+                    : (s.status === 'cok_guclu' ? 'var(--acc-green-bg)' : 'var(--color-background-secondary)');
+                return `<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:${chipBg};color:${chipColor};border:1px solid var(--color-border-tertiary);">
+                    <b>${s.label}:</b> ${s.actual} <span style="opacity:.8;">(bekl. ~${s.expected}, ${sign}${s.residual})</span>
+                </span>`;
+            }).join('');
+
+            blocks.push(`
+                <div style="background:${accent.bg};border:1px solid ${accent.bd};border-radius:12px;padding:13px 15px;">
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                    <span style="font-size:16px;">${accent.icon}</span>
+                    <span style="font-size:13px;font-weight:700;color:${accent.fg};">Çapraz Ders Teşhisi — ${cross.headline}</span>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${chips}</div>
+                  <div style="font-size:12px;line-height:1.55;color:var(--color-text-primary);">${cross.message}</div>
+                </div>`);
+        }
+
+        if (trend && trend.enough_data && trend.series && trend.series.genel) {
+            const g = trend.series.genel;
+            const tAccent = g.direction === 'dusus'
+                ? { bg: 'var(--acc-red-bg)', bd: 'var(--acc-red-bd)', fg: 'var(--acc-red-fg)', icon: '📉' }
+                : (g.direction === 'yukselis'
+                    ? { bg: 'var(--acc-green-bg)', bd: 'var(--acc-green-bd)', fg: 'var(--acc-green-fg)', icon: '📈' }
+                    : { bg: 'var(--acc-gold-bg)', bd: 'var(--acc-gold-bd)', fg: 'var(--acc-gold-fg)', icon: '⏸️' });
+
+            const alertsHtml = (trend.alerts || []).slice(0, 2).map(a =>
+                `<div style="font-size:11.5px;color:var(--color-text-primary);margin-top:4px;">${a.icon} ${a.text}</div>`
+            ).join('');
+
+            blocks.push(`
+                <div style="background:${tAccent.bg};border:1px solid ${tAccent.bd};border-radius:12px;padding:13px 15px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    <span style="font-size:13px;font-weight:700;color:${tAccent.fg};">${tAccent.icon} Kişisel Gidişat (${trend.count} analiz) — ${trend.headline}</span>
+                    <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--color-background-primary);color:${tAccent.fg};border:1px solid ${tAccent.bd};">Sonraki tahmin: ~${g.forecast_next}</span>
+                  </div>
+                  <div style="font-size:12px;line-height:1.55;color:var(--color-text-primary);">${trend.summary}</div>
+                  ${trend.milestone ? `<div style="font-size:11.5px;color:${tAccent.fg};font-weight:600;margin-top:5px;">🏁 ${trend.milestone.text}</div>` : ''}
+                  ${trend.habit_insight ? `<div style="font-size:11.5px;color:var(--color-text-secondary);margin-top:4px;">🔎 ${trend.habit_insight}</div>` : ''}
+                  ${alertsHtml}
+                </div>`);
+        }
+
+        if (!blocks.length) { el.style.display = 'none'; return; }
+        el.style.display = 'flex';
+        el.style.flexDirection = 'column';
+        el.style.gap = '12px';
+        el.style.marginBottom = '16px';
+        el.innerHTML = blocks.join('');
+    }
+
+    // ── What-if simülatörü (modal — Öğrenme Yolum butonunun yanındaki butondan açılır) ──
+    // Model lineer olduğu için backend katsayıları gönderir; hesap tarayıcıda anında yapılır.
+    // Formül backend/habit_model.py expected_score() ve expected_range() ile aynıdır.
+    function openWhatIfModal(gap) {
         const p = gap && gap.simulator;
-        if (!p) { el.style.display = 'none'; return; }
+        if (!p) {
+            alert("Simülatör verisi için önce analiz yapmalısınız.");
+            return;
+        }
 
         const STUDY_MAX_UI = 10;
+        const SLEEP_MAX_UI = 12;
         const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
         const fmt = (v) => String(Math.round(v * 10) / 10);
-        const sleep = +gap.sleep_hours;
-        const expected = (study) => clamp(
+        const expected = (study, sleep) => clamp(
             p.intercept + p.study_effect * Math.min(study, p.study_max) + p.sleep_effect * sleep, 0, 100);
+        const band = (study, sleep) => {
+            const e = expected(study, sleep);
+            if (p.q25_intercept !== undefined && p.q75_intercept !== undefined) {
+                const s = Math.min(Math.max(study, 0), p.study_max);
+                const lo = Math.min(clamp(p.q25_intercept + p.q25_slope * s, 0, 100), e);
+                const hi = Math.max(clamp(p.q75_intercept + p.q75_slope * s, 0, 100), e);
+                return [lo, hi];
+            }
+            return [clamp(e + p.resid_lo, 0, 100), clamp(e + p.resid_hi, 0, 100)];
+        };
         const tier = (avg) => avg <= p.grade_bins[1] ? 0 : (avg <= p.grade_bins[2] ? 1 : 2);
 
         const baseStudy = clamp(+gap.study_hours, 0, STUDY_MAX_UI);
-        const baseExp = expected(baseStudy);
-        const sleepNote = sleep < p.sleep_min
-            ? `😴 Uykun ${fmt(sleep)} saat — önerilen ${p.sleep_min}–${p.sleep_max} saatin altında. Çalışma süresini uykudan çalarak artırma.`
-            : (sleep <= p.sleep_max
-                ? `😴 Uykun ${fmt(sleep)} saat — önerilen ${p.sleep_min}–${p.sleep_max} saat aralığında ✓`
-                : `😴 Uykun ${fmt(sleep)} saat — önerilen aralığın üstünde.`);
+        const baseSleep = clamp(+gap.sleep_hours, 0, SLEEP_MAX_UI);
+        const baseExp = expected(baseStudy, baseSleep);
+        const [baseLo, baseHi] = band(baseStudy, baseSleep);
 
-        el.style.display = 'block';
-        el.innerHTML = `
-            <div style="background:var(--color-background-primary);border:1px solid var(--acc-purple-bd);border-radius:12px;margin-bottom:16px;overflow:hidden;">
-              <button id="wi-toggle" type="button" aria-expanded="false" aria-controls="wi-body"
-                      style="all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:10px;padding:14px 16px;cursor:pointer;background:var(--acc-purple-bg);">
-                <span style="font-size:20px;">🔮</span>
-                <span style="flex:1;">
-                  <span style="display:block;font-size:14px;font-weight:700;color:var(--acc-purple-fg);">Ya şöyle yaparsan?</span>
-                  <span style="display:block;font-size:11.5px;color:var(--acc-purple-fg);opacity:.8;">Günlük çalışma süreni değiştir, beklenen ortalamanın nasıl değiştiğini gör</span>
-                </span>
-                <span id="wi-chev" style="font-size:14px;color:var(--acc-purple-fg);transition:transform .2s;">▼</span>
-              </button>
-              <div id="wi-body" hidden style="padding:16px;">
-                <div style="margin-bottom:12px;">
-                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
-                    <span style="color:var(--color-text-secondary);">Günlük çalışma</span>
-                    <span><span style="color:var(--color-text-tertiary);">${fmt(baseStudy)} saat →</span>
-                          <b id="wi-study-val" style="color:var(--acc-purple-fg);"></b></span>
+        modalTitle.innerText = "🔮 Ya Şöyle Yaparsan?";
+        modalTitle.style.color = "#7C3AED";
+        modalDot.style.backgroundColor = "#7C3AED";
+        modalBody.innerHTML = `
+            <div>
+              <div style="font-size:12px;color:var(--color-text-secondary);margin-bottom:12px;line-height:1.5;">
+                Günlük çalışma ve uyku düzenini değiştirerek beklenen not aralığını ve günlük dengeyi canlı gör.
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:14px;">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:4px;">
+                    <span style="color:var(--color-text-secondary);font-weight:500;">📖 Günlük çalışma</span>
+                    <span>
+                      <span style="color:var(--color-text-tertiary);">${fmt(baseStudy)} sa →</span>
+                      <b id="wi-study-val" style="color:var(--acc-purple-fg);"></b>
+                    </span>
                   </div>
                   <input id="wi-study" type="range" min="0" max="${STUDY_MAX_UI}" step="0.5" value="${Math.round(baseStudy * 2) / 2}"
                          style="width:100%;accent-color:#7C3AED;cursor:pointer;" aria-label="Günlük çalışma saati">
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 12px;">
-                  <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px;">
-                    <div style="font-size:11px;color:var(--color-text-tertiary);">Şu anki beklenen</div>
-                    <div style="font-size:20px;font-weight:700;color:var(--color-text-secondary);">~${fmt(baseExp)}</div>
-                    <div style="font-size:11px;color:var(--color-text-tertiary);">${fmt(clamp(baseExp + p.resid_lo, 0, 100))}–${fmt(clamp(baseExp + p.resid_hi, 0, 100))} · ${p.level_names[tier(baseExp)]}</div>
+
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:4px;">
+                    <span style="color:var(--color-text-secondary);font-weight:500;">😴 Günlük uyku <span style="font-size:10.5px;color:var(--color-text-tertiary);font-weight:400;">(ideal ${p.sleep_min}–${p.sleep_max} sa)</span></span>
+                    <span style="display:flex;align-items:center;gap:6px;">
+                      <span style="color:var(--color-text-tertiary);">${fmt(baseSleep)} sa →</span>
+                      <b id="wi-sleep-val" style="color:var(--color-text-primary);"></b>
+                      <span id="wi-sleep-badge" style="font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;"></span>
+                    </span>
                   </div>
-                  <div style="background:var(--acc-purple-bg);border-radius:8px;padding:10px;">
-                    <div style="font-size:11px;color:var(--acc-purple-fg);">Yeni senaryoda beklenen</div>
-                    <div style="font-size:20px;font-weight:700;color:var(--acc-purple-fg);"><span id="wi-exp"></span> <span id="wi-delta" style="font-size:13px;"></span></div>
-                    <div id="wi-range" style="font-size:11px;color:var(--acc-purple-fg);"></div>
-                  </div>
-                </div>
-                <svg id="wi-chart" viewBox="0 0 320 130" style="width:100%;height:auto;display:block;margin-bottom:10px;" role="img"
-                     aria-label="Çalışma saatine göre beklenen not grafiği"></svg>
-                <div id="wi-notes" style="font-size:11.5px;line-height:1.6;color:var(--color-text-secondary);"></div>
-                <div style="font-size:11.5px;line-height:1.6;color:var(--color-text-secondary);margin-top:4px;">${sleepNote}</div>
-                <div style="font-size:10.5px;line-height:1.5;color:var(--color-text-tertiary);margin-top:8px;border-top:1px dashed var(--color-border-tertiary);padding-top:8px;">
-                  ℹ️ Bu bir korelasyon tahmini: "bu alışkanlıktaki öğrenciler tipik olarak şunu alıyor" der,
-                  notunun kesin ne olacağını söylemez. Aralık, benzer öğrencilerin ortadaki yarısıdır.
-                  Uyku burada yok, çünkü verimizde uykunun nota etkisi ölçülemedi; uyku önerisi sağlık kılavuzundan gelir.
+                  <input id="wi-sleep" type="range" min="0" max="${SLEEP_MAX_UI}" step="0.5" value="${Math.round(baseSleep * 2) / 2}"
+                         style="width:100%;accent-color:#1D9E75;cursor:pointer;" aria-label="Günlük uyku saati">
                 </div>
               </div>
-            </div>`;
 
-        const toggle = document.getElementById('wi-toggle');
-        const body = document.getElementById('wi-body');
-        const chev = document.getElementById('wi-chev');
-        toggle.addEventListener('click', () => {
-            const open = body.hidden;
-            body.hidden = !open;
-            toggle.setAttribute('aria-expanded', String(open));
-            chev.style.transform = open ? 'rotate(180deg)' : '';
-        });
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px 12px;">
+                  <div style="font-size:10.5px;color:var(--color-text-tertiary);">Şu anki beklenen</div>
+                  <div style="font-size:18px;font-weight:700;color:var(--color-text-secondary);line-height:1.3;">~${fmt(baseExp)}</div>
+                  <div style="font-size:10.5px;color:var(--color-text-tertiary);">${fmt(baseLo)}–${fmt(baseHi)} · ${p.level_names[tier(baseExp)]}</div>
+                </div>
+                <div style="background:var(--acc-purple-bg);border:1px solid var(--acc-purple-bd);border-radius:8px;padding:10px 12px;">
+                  <div style="font-size:10.5px;color:var(--acc-purple-fg);">Yeni senaryoda beklenen</div>
+                  <div style="font-size:18px;font-weight:700;color:var(--acc-purple-fg);line-height:1.3;"><span id="wi-exp"></span> <span id="wi-delta" style="font-size:12px;"></span></div>
+                  <div id="wi-range" style="font-size:10.5px;color:var(--acc-purple-fg);"></div>
+                </div>
+              </div>
+
+              <div style="border:1px solid var(--color-border-tertiary);border-radius:10px;padding:8px 10px 4px;background:var(--color-background-secondary);margin-bottom:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:10px;color:var(--color-text-tertiary);margin-bottom:4px;">
+                  <span style="font-weight:600;color:var(--color-text-secondary);">Çalışma Saatine Göre Beklenen Not</span>
+                  <span style="display:flex;align-items:center;gap:10px;">
+                    <span style="display:inline-flex;align-items:center;gap:3px;"><span style="width:10px;height:2px;background:#7C3AED;display:inline-block;"></span>Beklenen</span>
+                    <span style="display:inline-flex;align-items:center;gap:3px;"><span style="width:8px;height:8px;background:rgba(124,58,237,0.18);border-radius:2px;display:inline-block;"></span>%25–%75</span>
+                    <span style="display:inline-flex;align-items:center;gap:3px;"><span style="width:6px;height:6px;background:var(--color-text-tertiary);border-radius:50%;display:inline-block;"></span>Mevcut</span>
+                    <span style="display:inline-flex;align-items:center;gap:3px;"><span style="width:6px;height:6px;background:#7C3AED;border-radius:50%;display:inline-block;"></span>Yeni</span>
+                  </span>
+                </div>
+                <svg id="wi-chart" viewBox="0 0 460 170" style="width:100%;max-width:460px;height:auto;display:block;margin:0 auto;" role="img"
+                     aria-label="Çalışma saatine göre beklenen not grafiği"></svg>
+              </div>
+
+              <div style="border:1px solid var(--color-border-tertiary);border-radius:10px;padding:9px 11px;background:var(--color-background-secondary);margin-bottom:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:10.5px;margin-bottom:6px;">
+                  <span style="font-weight:600;color:var(--color-text-secondary);">🕒 24 Saatlik Günlük Denge</span>
+                  <span id="wi-balance-summary" style="font-weight:600;color:var(--color-text-tertiary);"></span>
+                </div>
+                <div style="position:relative;height:14px;border-radius:7px;overflow:hidden;display:flex;background:rgba(148,163,184,0.22);">
+                  <div id="wi-bar-sleep" style="height:100%;transition:width .12s ease,background-color .15s ease;"></div>
+                  <div id="wi-bar-study" style="height:100%;background:#7C3AED;transition:width .12s ease;"></div>
+                  <div id="wi-bar-free" style="height:100%;flex:1;background:transparent;"></div>
+                </div>
+                <div style="position:relative;height:14px;margin-top:3px;font-size:9px;color:var(--color-text-tertiary);">
+                  <span style="position:absolute;left:0;">0s</span>
+                  <span style="position:absolute;left:${((p.sleep_min / 24) * 100).toFixed(1)}%;width:${(((p.sleep_max - p.sleep_min) / 24) * 100).toFixed(1)}%;height:3px;top:0;background:#1D9E75;border-radius:2px;opacity:0.7;" title="İdeal uyku bölgesi (${p.sleep_min}-${p.sleep_max} saat)"></span>
+                  <span style="position:absolute;left:${(((p.sleep_min + p.sleep_max) / 2 / 24) * 100).toFixed(1)}%;transform:translateX(-50%);top:3px;color:#1D9E75;font-weight:600;white-space:nowrap;">${p.sleep_min}–${p.sleep_max}s ideal</span>
+                  <span style="position:absolute;right:0;">24s</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:10.5px;color:var(--color-text-secondary);margin-top:6px;">
+                  <span style="display:inline-flex;align-items:center;gap:4px;"><span id="wi-dot-sleep" style="width:8px;height:8px;border-radius:2px;display:inline-block;"></span>Uyku: <b id="wi-lbl-sleep"></b></span>
+                  <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#7C3AED;display:inline-block;"></span>Çalışma: <b id="wi-lbl-study"></b></span>
+                  <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:rgba(148,163,184,0.45);display:inline-block;"></span>Diğer: <b id="wi-lbl-free"></b></span>
+                </div>
+              </div>
+
+              <div id="wi-sleep-note" style="font-size:11.5px;line-height:1.55;padding:8px 10px;border-radius:8px;margin-bottom:6px;"></div>
+              <div id="wi-notes" style="font-size:11.5px;line-height:1.55;color:var(--color-text-secondary);"></div>
+              <div style="font-size:10.5px;line-height:1.5;color:var(--color-text-tertiary);margin-top:8px;border-top:1px dashed var(--color-border-tertiary);padding-top:8px;">
+                ℹ️ Grafik korelasyon tahminidir: benzer çalışma süresindeki öğrencilerin ortadaki yarısını (%25–%75) gösterir.
+                Veride uykunun nota etkisi istatistiksel olarak ayrıştırılamadığı için uyku puan eğrisini kaydırmaz;
+                sağlık kılavuzu (${p.sleep_min}–${p.sleep_max} saat) ve günlük denge üzerinden değerlendirilir.
+              </div>
+            </div>`;
+        modal.classList.add('show');
 
         const studyEl = document.getElementById('wi-study');
+        const sleepEl = document.getElementById('wi-sleep');
 
-        // Grafik: x = çalışma saati (0–10), y = beklenen not (0–100); bant = tipik aralık
-        const W = 320, H = 130, L = 26, R = 8, T = 8, B = 20;
+        // Grafik: 460x170 (modal genişliğiyle 1:1 ölçekli — yazılar ve eksenler net ve küçük kalır)
+        const W = 460, H = 170, L = 34, R = 14, T = 12, B = 24;
         const sx = (h) => L + (h / STUDY_MAX_UI) * (W - L - R);
         const sy = (v) => T + (1 - v / 100) * (H - T - B);
-        function drawChart(study) {
+        function drawChart(study, sleep) {
             const pts = [];
-            for (let h = 0; h <= STUDY_MAX_UI + 1e-9; h += 0.25) pts.push([h, expected(h)]);
+            for (let h = 0; h <= STUDY_MAX_UI + 1e-9; h += 0.25) pts.push([h, expected(h, sleep)]);
             const line = pts.map(([h, v], i) => `${i ? 'L' : 'M'}${sx(h).toFixed(1)},${sy(v).toFixed(1)}`).join('');
-            const top = pts.map(([h, v]) => `${sx(h).toFixed(1)},${sy(clamp(v + p.resid_hi, 0, 100)).toFixed(1)}`);
-            const bot = pts.slice().reverse().map(([h, v]) => `${sx(h).toFixed(1)},${sy(clamp(v + p.resid_lo, 0, 100)).toFixed(1)}`);
-            const grid = [0, 50, 100].map(v =>
-                `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--color-border-tertiary)"/>
-                 <text x="${L - 4}" y="${sy(v) + 3}" font-size="8" text-anchor="end" fill="var(--color-text-tertiary)">${v}</text>`).join('');
+            const top = pts.map(([h]) => `${sx(h).toFixed(1)},${sy(band(h, sleep)[1]).toFixed(1)}`);
+            const bot = pts.slice().reverse().map(([h]) => `${sx(h).toFixed(1)},${sy(band(h, sleep)[0]).toFixed(1)}`);
+            const grid = [0, 25, 50, 75, 100].map(v =>
+                `<line x1="${L}" x2="${W - R}" y1="${sy(v).toFixed(1)}" y2="${sy(v).toFixed(1)}" stroke="var(--color-border-tertiary)" stroke-width="1" ${v === 0 || v === 100 ? '' : 'stroke-dasharray="3,3"'}/>
+                 <text x="${L - 6}" y="${(sy(v) + 3).toFixed(1)}" font-size="9.5" font-family="system-ui,-apple-system,sans-serif" text-anchor="end" fill="var(--color-text-tertiary)">${v}</text>`).join('');
             const xt = [0, 2, 4, 6, 8, 10].map(h =>
-                `<text x="${sx(h)}" y="${H - 6}" font-size="8" text-anchor="middle" fill="var(--color-text-tertiary)">${h}s</text>`).join('');
+                `<text x="${sx(h).toFixed(1)}" y="${H - 7}" font-size="9.5" font-family="system-ui,-apple-system,sans-serif" text-anchor="middle" fill="var(--color-text-tertiary)">${h}s</text>`).join('');
             const outX = sx(p.study_max);
-            const dot = (h, v, fill, r) => `<circle cx="${sx(h)}" cy="${sy(v)}" r="${r}" fill="${fill}" stroke="var(--color-background-primary)" stroke-width="1.5"/>`;
+            const curE = expected(study, sleep);
+            const dot = (h, v, fill, r) => `<circle cx="${sx(h).toFixed(1)}" cy="${sy(v).toFixed(1)}" r="${r}" fill="${fill}" stroke="var(--color-background-primary)" stroke-width="1.8"/>`;
             document.getElementById('wi-chart').innerHTML = `
                 ${grid}${xt}
-                <rect x="${outX}" y="${T}" width="${W - R - outX}" height="${H - T - B}" fill="var(--color-background-secondary)"/>
-                <text x="${(outX + W - R) / 2}" y="${T + 10}" font-size="7.5" text-anchor="middle" fill="var(--color-text-tertiary)">veri dışı</text>
-                <polygon points="${top.concat(bot).join(' ')}" fill="#7C3AED" opacity="0.13"/>
-                <path d="${line}" fill="none" stroke="#7C3AED" stroke-width="1.8"/>
-                ${dot(baseStudy, baseExp, 'var(--color-text-tertiary)', 3.5)}
-                ${dot(study, expected(study), '#7C3AED', 4.5)}`;
+                <rect x="${outX.toFixed(1)}" y="${T}" width="${(W - R - outX).toFixed(1)}" height="${H - T - B}" fill="var(--color-border-tertiary)" opacity="0.35"/>
+                <text x="${((outX + W - R) / 2).toFixed(1)}" y="${T + 13}" font-size="9" font-family="system-ui,-apple-system,sans-serif" text-anchor="middle" fill="var(--color-text-tertiary)">veri dışı</text>
+                <polygon points="${top.concat(bot).join(' ')}" fill="#7C3AED" opacity="0.14"/>
+                <path d="${line}" fill="none" stroke="#7C3AED" stroke-width="2"/>
+                <line x1="${sx(study).toFixed(1)}" x2="${sx(study).toFixed(1)}" y1="${sy(curE).toFixed(1)}" y2="${sy(0).toFixed(1)}" stroke="#7C3AED" stroke-width="1" stroke-dasharray="2,2" opacity="0.45"/>
+                ${dot(baseStudy, baseExp, 'var(--color-text-tertiary)', 4)}
+                ${dot(study, curE, '#7C3AED', 5)}`;
         }
 
         function update() {
             const study = +studyEl.value;
-            const e = expected(study), d = e - baseExp;
+            const sleep = +sleepEl.value;
+            const e = expected(study, sleep), d = e - baseExp;
+
             document.getElementById('wi-study-val').textContent = `${fmt(study)} saat`;
+            document.getElementById('wi-sleep-val').textContent = `${fmt(sleep)} saat`;
+
+            // Uyku durumu rozeti ve canlı sağlık değerlendirmesi
+            const badge = document.getElementById('wi-sleep-badge');
+            const sleepBox = document.getElementById('wi-sleep-note');
+            let sleepColor = '#1D9E75';
+            if (sleep < p.sleep_min) {
+                sleepColor = '#E8923C';
+                sleepEl.style.accentColor = sleepColor;
+                badge.textContent = 'Yetersiz';
+                badge.style.background = 'var(--acc-gold-bg)';
+                badge.style.color = 'var(--acc-gold-fg)';
+                sleepBox.style.background = 'var(--acc-gold-bg)';
+                sleepBox.style.color = 'var(--acc-gold-fg)';
+                sleepBox.style.border = '1px solid var(--acc-gold-bd)';
+                sleepBox.textContent = `⚠️ ${fmt(sleep)} saat uyku önerilen ${p.sleep_min}–${p.sleep_max} saatin altında. Yetersiz uyku dikkat, hafıza ve sınav performansını düşürür; en az ${p.sleep_min} saati hedefle.`;
+            } else if (sleep <= p.sleep_max) {
+                sleepColor = '#1D9E75';
+                sleepEl.style.accentColor = sleepColor;
+                badge.textContent = 'İdeal ✓';
+                badge.style.background = 'var(--acc-green-bg)';
+                badge.style.color = 'var(--acc-green-fg)';
+                sleepBox.style.background = 'var(--acc-green-bg)';
+                sleepBox.style.color = 'var(--acc-green-fg)';
+                sleepBox.style.border = '1px solid var(--acc-green-bd)';
+                sleepBox.textContent = `✅ ${fmt(sleep)} saat uyku önerilen ${p.sleep_min}–${p.sleep_max} saat aralığında — sürdürülebilir ve sağlıklı bir dinlenme düzeni.`;
+            } else {
+                sleepColor = '#378ADD';
+                sleepEl.style.accentColor = sleepColor;
+                badge.textContent = 'Üstünde';
+                badge.style.background = 'var(--acc-blue-bg)';
+                badge.style.color = 'var(--acc-blue-fg)';
+                sleepBox.style.background = 'var(--acc-blue-bg)';
+                sleepBox.style.color = 'var(--acc-blue-fg)';
+                sleepBox.style.border = '1px solid var(--acc-blue-bd)';
+                sleepBox.textContent = `ℹ️ ${fmt(sleep)} saat uyku önerilen ${p.sleep_min}–${p.sleep_max} saatin üstünde. Gün içinde hâlâ yorgun hissediyorsan uyku saatlerini düzenlemeyi düşünebilirsin.`;
+            }
+
+            // 24 saatlik günlük denge çubuğu
+            const free = Math.max(0, 24 - sleep - study);
+            const sleepPct = (Math.min(sleep, 24) / 24) * 100;
+            const studyPct = (Math.min(study, Math.max(0, 24 - sleep)) / 24) * 100;
+            const barSleep = document.getElementById('wi-bar-sleep');
+            barSleep.style.width = `${sleepPct.toFixed(1)}%`;
+            barSleep.style.backgroundColor = sleepColor;
+            document.getElementById('wi-bar-study').style.width = `${studyPct.toFixed(1)}%`;
+            document.getElementById('wi-dot-sleep').style.backgroundColor = sleepColor;
+            document.getElementById('wi-lbl-sleep').textContent = `${fmt(sleep)} sa`;
+            document.getElementById('wi-lbl-study').textContent = `${fmt(study)} sa`;
+            document.getElementById('wi-lbl-free').textContent = `${fmt(free)} sa`;
+            const balSummary = document.getElementById('wi-balance-summary');
+            balSummary.textContent = free < 6 ? `⚠️ Kalan: ${fmt(free)} sa` : `Kalan zaman: ${fmt(free)} sa`;
+            balSummary.style.color = free < 6 ? 'var(--acc-gold-fg)' : 'var(--color-text-tertiary)';
+
             document.getElementById('wi-exp').textContent = `~${fmt(e)}`;
             const deltaEl = document.getElementById('wi-delta');
             deltaEl.textContent = Math.abs(d) < 0.05 ? '' : `${d > 0 ? '▲ +' : '▼ '}${fmt(d)}`;
             deltaEl.style.color = d >= 0 ? 'var(--acc-green-fg)' : 'var(--acc-red-fg)';
+            const [lo, hi] = band(study, sleep);
             document.getElementById('wi-range').textContent =
-                `${fmt(clamp(e + p.resid_lo, 0, 100))}–${fmt(clamp(e + p.resid_hi, 0, 100))} · ${p.level_names[tier(e)]}`;
-            document.getElementById('wi-notes').innerHTML = study > p.study_max
-                ? `<div>⚠️ Veride günde ${fmt(p.study_max)} saatten fazla çalışan öğrenci yok; bu noktadan sonra tahmin artmaz ve güvenilmez.</div>`
-                : '';
-            drawChart(study);
+                `${fmt(lo)}–${fmt(hi)} · ${p.level_names[tier(e)]}`;
+
+            const notes = [];
+            if (study > p.study_max) {
+                notes.push(`⚠️ Veride günde ${fmt(p.study_max)} saatten fazla çalışan öğrenci yok; bu noktadan sonra tahmin artmaz ve güvenilmez.`);
+            }
+            if (sleep < p.sleep_min && sleep < baseSleep && study > baseStudy) {
+                notes.push(`⚠️ Çalışma süresini uykudan kısarak artırmak uzun vadede verimi düşürür.`);
+            }
+            if (study + sleep > 18) {
+                notes.push(`⏳ Çalışma + uyku toplamı ${fmt(study + sleep)} saat — okul, yemek ve dinlenme için günün sadece ${fmt(24 - study - sleep)} saati kalıyor.`);
+            }
+            document.getElementById('wi-notes').innerHTML = notes.map(n => `<div style="margin-top:4px;">${n}</div>`).join('');
+            drawChart(study, sleep);
         }
         studyEl.addEventListener('input', update);
+        sleepEl.addEventListener('input', update);
         update();
     }
 
@@ -496,7 +685,8 @@
             const genelOrt = Math.round((ortalamalar.mat + ortalamalar.fiz + ortalamalar.kim) / 3);
 
             renderGapCard(payload.gap);
-            renderWhatIf(payload.gap);
+            renderInsightsCard(payload.cross_subject, payload.history_trend);
+            window._lastGap = payload.gap || null;
 
             const derslerArr = [
                 {isim: 'Matematik', ort: ortalamalar.mat, id: 'mat', color: '#1D9E75'},
@@ -588,6 +778,7 @@
 
             alan.style.opacity = "1";
             alan.style.pointerEvents = "auto";
+            document.getElementById('whatIfBtn').style.display = (payload.gap && payload.gap.simulator) ? "block" : "none";
             document.getElementById('pdfBtn').style.display = "block";
             document.getElementById('pathBtn').style.display = "block";
             document.getElementById('mailBtn').style.display = "block";
@@ -634,6 +825,10 @@
             btn.disabled = false;
             setTimeout(() => { btn.innerText = original; }, 3000);
         }
+    });
+
+    document.getElementById('whatIfBtn').addEventListener('click', () => {
+        openWhatIfModal(window._lastGap);
     });
 
     document.getElementById('pathBtn').addEventListener('click', async () => {
@@ -759,16 +954,18 @@
             const res = await fetch(`${API_BASE}/api/analytics`, { headers: authHeaders() });
             if (!res.ok) throw new Error("Veri alınamadı");
             const data = await res.json();
-            renderAnalytics(data.analyses);
+            renderAnalytics(data.analyses, data.trend);
         } catch (err) {
             modalBody.innerHTML = `<div style="color:#d94f4f;padding:20px;">${err.message}</div>`;
         }
     });
 
     window._lastAnalyses = [];
+    window._lastTrend = null;
 
-    function renderAnalytics(analyses) {
+    function renderAnalytics(analyses, trend = window._lastTrend) {
         window._lastAnalyses = analyses;
+        window._lastTrend = trend || null;
         if (!analyses || analyses.length === 0) {
             modalBody.innerHTML = `
                 <div style="text-align:center;padding:40px 20px;color:var(--color-text-tertiary);">
@@ -786,10 +983,42 @@
 
         const last = analyses[analyses.length - 1];
         const first = analyses[0];
-        const trend = analyses.length > 1 ? last.genel - first.genel : null;
-        const trendHtml = trend !== null
-            ? `<span style="color:${trend >= 0 ? '#1D9E75' : '#d94f4f'};font-weight:600;">${trend >= 0 ? '+' : ''}${trend} puan</span>`
+        const trendDiff = analyses.length > 1 ? last.genel - first.genel : null;
+        const trendHtml = trendDiff !== null
+            ? `<span style="color:${trendDiff >= 0 ? '#1D9E75' : '#d94f4f'};font-weight:600;">${trendDiff >= 0 ? '+' : ''}${trendDiff} puan</span>`
             : '';
+
+        let trendCardHtml = '';
+        if (trend && trend.enough_data && trend.series && trend.series.genel) {
+            const g = trend.series.genel;
+            const subjPills = ['mat', 'fiz', 'kim'].map(k => {
+                const s = trend.series[k];
+                const col = s.slope >= 1.2 ? '#1D9E75' : (s.slope <= -1.2 ? '#d94f4f' : 'var(--color-text-secondary)');
+                const arrow = s.slope >= 1.2 ? '↑' : (s.slope <= -1.2 ? '↓' : '→');
+                return `<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:var(--color-background-primary);border:1px solid var(--color-border-tertiary);color:${col};font-weight:600;">
+                    ${s.label}: ${s.slope >= 0 ? '+' : ''}${s.slope}/analiz ${arrow}
+                </span>`;
+            }).join('');
+            const alertRows = (trend.alerts || []).map(a =>
+                `<div style="font-size:11.5px;margin-top:5px;color:var(--color-text-primary);">${a.icon} ${a.text}</div>`
+            ).join('');
+            trendCardHtml = `
+                <div style="background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                        <span style="font-size:12.5px;font-weight:700;color:var(--color-text-primary);">📈 Kişisel Trend Modeli — ${trend.headline}</span>
+                        <span style="font-size:11px;font-weight:600;color:#7C3AED;background:var(--acc-purple-bg);padding:2px 8px;border-radius:999px;">Sonraki tahmin: ~${g.forecast_next}</span>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">${subjPills}</div>
+                    ${trend.milestone ? `<div style="font-size:11.5px;font-weight:600;color:#1D9E75;margin-top:4px;">🏁 ${trend.milestone.text}</div>` : ''}
+                    ${trend.habit_insight ? `<div style="font-size:11.5px;color:var(--color-text-secondary);margin-top:4px;">🔎 ${trend.habit_insight}</div>` : ''}
+                    ${alertRows}
+                </div>`;
+        } else if (trend && !trend.enough_data) {
+            trendCardHtml = `
+                <div style="background:var(--color-background-secondary);border:1px dashed var(--color-border-tertiary);border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:11.5px;color:var(--color-text-secondary);">
+                    📈 ${trend.summary}
+                </div>`;
+        }
 
         modalBody.innerHTML = `
             <div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
@@ -801,12 +1030,13 @@
                     <div style="font-size:11px;color:var(--color-text-tertiary);margin-bottom:4px;">Son Genel Ort.</div>
                     <div style="font-size:22px;font-weight:700;color:#1D9E75;">${last.genel}</div>
                 </div>
-                ${trend !== null ? `
+                ${trendDiff !== null ? `
                 <div style="flex:1;min-width:100px;background:var(--color-background-secondary);border-radius:10px;padding:12px;text-align:center;">
                     <div style="font-size:11px;color:var(--color-text-tertiary);margin-bottom:4px;">İlerleme</div>
                     <div style="font-size:22px;font-weight:700;">${trendHtml}</div>
                 </div>` : ''}
             </div>
+            ${trendCardHtml}
             <div style="background:var(--color-background-primary);border:1px solid rgba(0,0,0,0.08);border-radius:12px;padding:16px;margin-bottom:14px;">
                 <div style="font-size:13px;font-weight:600;color:var(--color-text-primary);margin-bottom:12px;">Ders Ortalamaları Trendi</div>
                 <canvas id="analyticsChart" height="200"></canvas>

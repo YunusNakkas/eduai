@@ -27,15 +27,19 @@ EduAI asks a different question: *do your habits match your results?*
 
 ## Features
 
-- **Gap analysis** — actual average vs. the score your study & sleep habits predict (regression), with an uncertainty range
-- **LLM advice** — structured JSON recommendations; ML + gap context is injected into the prompt
+- **Gap analysis** — actual average vs. the score your study & sleep habits predict (monotonic regression + conditional 25th–75th quantile bands)
+- **Cross-subject diagnosis** — predicts each subject from the other two (`CV R² 0.67–0.92`) to distinguish subject-specific gaps from overall low scores
+- **Exam progression & oral gap** — analyzes `[Exam 1, Exam 2, Oral]` progression and written-vs-oral mismatches without extra form fields
+- **Personal history & trend model** — recency-weighted regression over a student's own past analyses (slopes, next forecast, milestone ETA, drop/plateau alerts)
+- **LLM advice** — structured JSON recommendations; all ML + diagnostic contexts are injected into the prompt
 - **LLM provider fallback** — Gemini ⇄ Groq (Llama 3.3 70B) automatic failover when one is down or out of quota
-- **4-week learning path** per subject, tailored to the student profile
-- **Learning analytics** — score trends over time (Chart.js), full analysis history
+- **Persistent, checkable 4-week learning path** — saved per user in DB with task checkboxes, live progress bar, PDF export, and one-click regeneration
+- **Learning analytics** — score trends over time (Chart.js), personal trend panel, full analysis history
 - **Goals**, **PDF export**, **email report**
 - **Accounts** — JWT auth, email OTP verification for registration / password change / reset, account deletion
-- **Student profile clusters** — unsupervised KMeans groups students into 4 profiles; the LLM sees which profile you match and how you differ from it
-- **What-if simulator** — drag your daily study hours and watch the expected score and its range update live
+- **Student profile clusters (4D KMeans)** — unsupervised clustering on `(avg_score, score_std, study_hours, sleep_hours)` so correlated grades don't overpower habits
+- **What-if simulator modal** — adjust daily study & sleep hours with a live expected-score + quantile-band chart and a 24-hour daily balance bar
+- **Model Card modal (`/api/model-card`)** — live transparency view of CV metrics, cluster profiles, sleep guardrails, and read-only training data guarantee
 - **One-click demo** — isolated, temporary demo account with sample history (no sign-up)
 
 ## How it works
@@ -46,14 +50,17 @@ Browser (vanilla JS SPA + React island, Chart.js)
         ▼
 FastAPI backend
   ├─ grade level      ← average score → Low / Mid / High        (deterministic)
-  ├─ profile cluster  ← scores + habits → 1 of 4 profiles      (KMeans, unsupervised)
-  ├─ habit model      ← study_hours + sleep_hours → expected score (monotonic regression)
-  ├─ gap analysis     ← actual vs. expected → risk / potential / consistent
+  ├─ profile cluster  ← (avg, score_std, study, sleep) → 1 of 4 profiles (4D KMeans)
+  ├─ habit model      ← study_hours + sleep_hours → expected score + 25–75% quantile band
+  ├─ gap analysis     ← actual vs. expected band → risk / potential / consistent
+  ├─ cross-subject    ← each subject predicted from the other two (CV R² 0.67–0.92)
+  ├─ exam analysis    ← Exam 1→2 delta + oral vs. written gap
+  ├─ history trend    ← user's past analyses → weighted slope, forecast & alerts
   ├─ z-score profile  ← per-subject strengths & weaknesses vs. dataset
   └─ LLM (Gemini → Groq fallback) ← prompt enriched with all of the above
         │
-        ├─ PostgreSQL (Neon) / SQLite — users, analyses, goals
-        └─ StudentsPerformance_Extended.csv — training data (read-only at runtime)
+        ├─ PostgreSQL (Neon) / SQLite — users, analyses, goals, learning_paths
+        └─ StudentsPerformance_Extended.csv — 1000-row training data (read-only at runtime)
 ```
 
 ## The ML story (and an honest metric)
@@ -65,18 +72,14 @@ model received as input: **label leakage**. Feature importance confirmed it: the
 
 So we split the problem:
 
-1. **Grade level** is simply computed from scores — no model needed, no pretending.
-   Grouping students is an **unsupervised** question, so the classifier became **KMeans clustering**:
-   4 student profiles from scores + habits, each named from its centroid
-   (e.g. *"Mid level · sleeps less"* vs. *"Mid level · sleeps more"* — similar grades, different routines).
-   Evaluated with silhouette, not F1: **0.24** — the data has weak natural cluster structure, so we treat
-   clusters as profiles to compare against, not as hard classes. Plots: [`reports/02_model/`](reports/02_model/)
-2. **Habit model** predicts the **expected average score from study and sleep hours only** — a real prediction task.
-   - Linear regression; we compared Linear (R² 0.31), Poly-2 (0.30), Random Forest (0.28) and Gradient Boosting (0.26) — the simplest, most explainable model won
-   - **5-fold CV: R² 0.31, MAE 9.4 points** vs. 11.4 for always predicting the mean
-   - Interpretable effect: **+1 hour of daily study ≈ +6.5 points**
-   - Uncertainty is shown, not hidden: "half of students with your habits score 60–76" (from out-of-fold residuals)
-3. **Gap analysis** compares actual vs. expected score instead of merging the two (merging would reintroduce leakage).
+1. **4D Profile clusters (unsupervised KMeans):** Instead of feeding 3 highly correlated grades directly (which gave grades 3× Euclidean weight over habits), students are clustered on 4 balanced features: `avg_score`, `score_std` (subject imbalance), `study_hours`, and `sleep_hours` (silhouette **0.209**). This surfaces 4 actionable coaching profiles: basic, imbalanced mid, less-sleep top, and well-rested top.
+2. **Habit model + conditional quantile bands:** Predicts the **expected average score from study and sleep hours only** — a real prediction task.
+   - `LinearRegression(positive=True)` beat Poly-2, Random Forest, and Gradient Boosting on 5-fold CV
+   - **5-fold CV (clean 1000 rows): R² 0.334, MAE 9.25 points** (holdout R² 0.410, MAE 8.85 vs. 11.63 mean baseline)
+   - Interpretable effect: **+1 hour of daily study ≈ +6.67 points** (`sleep_hours` constrained to `0.0`)
+   - **Heteroscedastic uncertainty band:** `QuantileRegressor(0.25 / 0.75)` learns the conditional middle 50% band (5-fold CV coverage **49.9%**), which naturally narrows from ~18.3 pts wide at 1 h/day to ~13.0 pts wide at 6 h/day.
+3. **Cross-subject diagnosis:** 3 leak-free linear models (`math ← phys+chem` R² **0.673**, `phys ← math+chem` R² **0.918**, `chem ← math+phys` R² **0.912**) detect isolated subject bottlenecks.
+4. **Exam progression & personal history trend:** Exam 1→2 + oral-vs-written diagnostics (`exam_analysis.py`) and recency-weighted longitudinal regression on the student's own DB history (`history_model.py`, active at `≥ 3` analyses).
 
 The modest R² is the point: habits *partly* explain performance. The gap between the two
 is exactly where useful advice lives.
@@ -146,7 +149,8 @@ Open **http://127.0.0.1:8000**. Models are trained automatically on first use if
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest tests/test_suite.py tests/test_security.py tests/test_performans.py \
-                 tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py   # 110 tests, run in CI on every push
+                 tests/test_e2e.py tests/habit_model_test.py tests/test_demo.py \
+                 tests/test_cross_and_history.py tests/test_new_features.py   # 123 tests, run in CI on every push
 python tests/habit_model_test.py      # honest habit-model evaluation report
 python reports/generate_reports.py    # EDA, cluster plots, API benchmark (needs matplotlib, seaborn)
 ```
@@ -157,9 +161,12 @@ LLM calls and email are mocked; no API keys are needed to run the tests.
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/api/analyze` | Scores + habits → gap analysis + LLM advice |
-| POST | `/api/learning-path` | 4-week learning path |
-| GET | `/api/analytics` | Analysis history & trends |
+| POST | `/api/analyze` | Scores + habits → 5-model diagnostics + LLM advice |
+| POST | `/api/learning-path` | Generate & save 4-week learning path |
+| GET | `/api/learning-path/latest` | Fetch saved learning path & checklist progress |
+| PATCH | `/api/learning-path/{id}/progress` | Persist checked tasks |
+| GET | `/api/analytics` | Analysis history & personal trend model |
+| GET | `/api/model-card` | Live model transparency metrics & guardrails |
 | GET/POST/PATCH/DELETE | `/api/goals` | Goal management |
 | POST | `/api/send-report` | Email the report |
 | GET | `/api/health` | Health check |
@@ -176,7 +183,7 @@ LLM calls and email are mocked; no API keys are needed to run the tests.
 ## Project structure
 
 ```
-backend/      FastAPI app, auth, LLM client, ML (habit_model, gap_analysis, ml_context)
+backend/      FastAPI app, auth, LLM client, ML (habit_model, gap_analysis, ml_context, cross_subject, exam_analysis, history_model)
 frontend/     SPA pages, styles, JS
 alembic/      DB migrations
 tests/        test suite & model evaluations

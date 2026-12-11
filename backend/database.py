@@ -25,5 +25,5 @@ def get_db():
 
 
 def init_db():
-    from backend.models import Analysis, Goal, User  # noqa: F401# type: ignore
+    from backend.models import Analysis, Goal, LearningPath, User  # noqa: F401# type: ignore
     Base.metadata.create_all(bind=engine)

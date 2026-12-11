@@ -3,6 +3,16 @@
             ? "http://127.0.0.1:8000"
             : "";
 
+    // XSS koruması: LLM yanıtı ve kullanıcı metinleri innerHTML'e basılmadan kaçışlanır
+    function esc(v) {
+        return String(v == null ? "" : v)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     // ── AUTH ──────────────────────────────────────────────
     // Token sadece bellekte tutulur — sayfa yenilenince sıfırlanır, login'e yönlendirir
     localStorage.removeItem("eduai_token"); // eski oturumdan kalma temizle
@@ -182,8 +192,8 @@
             </div>`;
     }
 
-    // Çapraz ders teşhisi + kişisel geçmiş trendi kartı
-    function renderInsightsCard(cross, trend) {
+    // Çapraz ders teşhisi + sınav içi gidişat/sözlü farkı + kişisel geçmiş trendi kartları
+    function renderInsightsCard(cross, trend, exam) {
         const el = document.getElementById('ui-insights-card');
         if (!el) return;
         const blocks = [];
@@ -220,6 +230,42 @@
                   </div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${chips}</div>
                   <div style="font-size:12px;line-height:1.55;color:var(--color-text-primary);">${cross.message}</div>
+                </div>`);
+        }
+
+        if (exam && exam.subjects) {
+            const eAccent = exam.verdict === 'sinav_dususu_var'
+                ? { bg: 'var(--acc-red-bg)', bd: 'var(--acc-red-bd)', fg: 'var(--acc-red-fg)', icon: '📉' }
+                : (exam.verdict === 'sozlu_sinav_farki'
+                    ? { bg: 'var(--acc-gold-bg)', bd: 'var(--acc-gold-bd)', fg: 'var(--acc-gold-fg)', icon: '📝' }
+                    : (exam.verdict === 'genel_yukselis'
+                        ? { bg: 'var(--acc-green-bg)', bd: 'var(--acc-green-bd)', fg: 'var(--acc-green-fg)', icon: '📈' }
+                        : { bg: 'var(--color-background-primary)', bd: 'var(--color-border-tertiary)', fg: 'var(--color-text-primary)', icon: '📋' }));
+
+            const examChips = ['mat', 'fiz', 'kim'].map(k => {
+                const s = exam.subjects[k];
+                if (!s) return '';
+                const dSign = s.exam_delta >= 0 ? '+' : '';
+                const oSign = s.oral_gap >= 0 ? '+' : '';
+                const dCol = s.exam_trend === 'yukselis' ? 'var(--acc-green-fg)' : (s.exam_trend === 'dusus' ? 'var(--acc-red-fg)' : 'var(--color-text-secondary)');
+                const oralTag = s.oral_status !== 'uyumlu' ? ` · Sözlü ${oSign}${Math.round(s.oral_gap)}` : '';
+                return `<span style="font-size:11px;padding:3px 8px;border-radius:6px;background:var(--color-background-secondary);color:${dCol};border:1px solid var(--color-border-tertiary);">
+                    <b>${s.label}:</b> ${s.exam1}→${s.exam2} (${dSign}${Math.round(s.exam_delta)})${oralTag}
+                </span>`;
+            }).join('');
+
+            const sigRows = (exam.signals && exam.signals.length)
+                ? exam.signals.slice(0, 3).map(sig => `<div style="font-size:12px;line-height:1.5;color:var(--color-text-primary);margin-top:4px;">${sig.icon} ${sig.text}</div>`).join('')
+                : `<div style="font-size:12px;line-height:1.5;color:var(--color-text-primary);">${exam.summary}</div>`;
+
+            blocks.push(`
+                <div style="background:${eAccent.bg};border:1px solid ${eAccent.bd};border-radius:12px;padding:13px 15px;">
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                    <span style="font-size:16px;">${eAccent.icon}</span>
+                    <span style="font-size:13px;font-weight:700;color:${eAccent.fg};">Sınav İçi Gidişat & Sözlü — ${exam.headline}</span>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">${examChips}</div>
+                  ${sigRows}
                 </div>`);
         }
 
@@ -685,7 +731,7 @@
             const genelOrt = Math.round((ortalamalar.mat + ortalamalar.fiz + ortalamalar.kim) / 3);
 
             renderGapCard(payload.gap);
-            renderInsightsCard(payload.cross_subject, payload.history_trend);
+            renderInsightsCard(payload.cross_subject, payload.history_trend, payload.exam_analysis);
             window._lastGap = payload.gap || null;
 
             const derslerArr = [
@@ -741,31 +787,31 @@
             let matOzet = (aiSonuc.matematikDurum || aiSonuc.matematikBaslik || "").replace(/Matematik\s*[-—:]\s*/i, '');
             document.getElementById('ui-mat-baslik').innerText = `Matematik — ${matOzet}`;
             document.getElementById('ui-mat-tavsiyeler').innerHTML = aiSonuc.matematikTavsiyeler.map(t => 
-                `<div class="aitem"><div class="adot" style="background:#1D9E75;"></div><div class="atext">${t}</div></div>`
+                `<div class="aitem"><div class="adot" style="background:#1D9E75;"></div><div class="atext">${esc(t)}</div></div>`
             ).join('');
 
             let fizOzet = (aiSonuc.fizikDurum || aiSonuc.fizikBaslik || "").replace(/Fizik\s*[-—:]\s*/i, '');
             document.getElementById('ui-fiz-baslik').innerText = `Fizik — ${fizOzet}`;
             document.getElementById('ui-fiz-tavsiyeler').innerHTML = aiSonuc.fizikTavsiyeler.map(t => 
-                `<div class="aitem"><div class="adot" style="background:#E24B4A;"></div><div class="atext">${t}</div></div>`
+                `<div class="aitem"><div class="adot" style="background:#E24B4A;"></div><div class="atext">${esc(t)}</div></div>`
             ).join('');
 
             let kimOzet = (aiSonuc.kimyaDurum || aiSonuc.kimyaBaslik || "").replace(/Kimya\s*[-—:]\s*/i, '');
             document.getElementById('ui-kim-baslik').innerText = `Kimya — ${kimOzet}`;
             document.getElementById('ui-kim-tavsiyeler').innerHTML = aiSonuc.kimyaTavsiyeler.map(t => 
-                `<div class="aitem"><div class="adot" style="background:#BA7517;"></div><div class="atext">${t}</div></div>`
+                `<div class="aitem"><div class="adot" style="background:#BA7517;"></div><div class="atext">${esc(t)}</div></div>`
             ).join('');
 
             let uykuOzet = (aiSonuc.uykuDurum || aiSonuc.uykuBaslik || "");
             document.getElementById('ui-uyku-baslik').innerText = `Uyku Düzeni — ${uykuOzet}`;
             document.getElementById('ui-uyku-tavsiyeler').innerHTML = (aiSonuc.uykuTavsiyeler || []).map(t => 
-                `<div class="aitem"><div class="adot" style="background:#8B5CF6;"></div><div class="atext">${t}</div></div>`
+                `<div class="aitem"><div class="adot" style="background:#8B5CF6;"></div><div class="atext">${esc(t)}</div></div>`
             ).join('');
 
             let calismaOzet = (aiSonuc.calismaDurum || aiSonuc.calismaBaslik || "");
             document.getElementById('ui-calisma-baslik').innerText = `Ders Çalışma Saati — ${calismaOzet}`;
             document.getElementById('ui-calisma-tavsiyeler').innerHTML = (aiSonuc.calismaTavsiyeler || []).map(t => 
-                `<div class="aitem"><div class="adot" style="background:#F59E0B;"></div><div class="atext">${t}</div></div>`
+                `<div class="aitem"><div class="adot" style="background:#F59E0B;"></div><div class="atext">${esc(t)}</div></div>`
             ).join('');
 
             setPreviousPerformance({
@@ -831,20 +877,37 @@
         openWhatIfModal(window._lastGap);
     });
 
-    document.getElementById('pathBtn').addEventListener('click', async () => {
-        const btn = document.getElementById('pathBtn');
-        if (!window._lastInput) {
-            alert("Önce analiz yapmalısınız.");
-            return;
-        }
-        btn.disabled = true;
-        const original = btn.innerText;
-        btn.innerText = "Hazırlanıyor...";
+    function _currentFormInput() {
+        if (window._lastInput) return window._lastInput;
+        const val = (id, def) => {
+            const el = document.getElementById(id);
+            const n = el ? parseFloat(el.value) : NaN;
+            return Number.isFinite(n) ? n : def;
+        };
+        return {
+            notlar: {
+                mat: [val('mat1', 72), val('mat2', 85), val('mat3', 90)],
+                fiz: [val('fiz1', 55), val('fiz2', 61), val('fiz3', 70)],
+                kim: [val('kim1', 78), val('kim2', 82), val('kim3', 75)],
+            },
+            rutinler: {
+                uyku: val('uyku-saati', 7),
+                calisma: val('calisma-saati', 3),
+            },
+        };
+    }
+
+    async function generateNewLearningPath() {
+        modalTitle.innerText = "📚 Kişisel Öğrenme Yolun";
+        modalTitle.style.color = "#6d28d9";
+        modalDot.style.backgroundColor = "#8b5cf6";
+        modalBody.innerHTML = `<div style="text-align:center;padding:30px;color:var(--color-text-tertiary);">4 haftalık öğrenme yolun hazırlanıyor...</div>`;
+        modal.classList.add('show');
         try {
             const res = await fetch(`${API_BASE}/api/learning-path`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", ...authHeaders() },
-                body: JSON.stringify(window._lastInput)
+                body: JSON.stringify(_currentFormInput())
             });
             if (!res.ok) {
                 let msg = `Sunucu hatası (${res.status})`;
@@ -852,57 +915,143 @@
                 throw new Error(msg);
             }
             const data = await res.json();
-            renderLearningPath(data.plan);
+            renderLearningPath(data);
         } catch (err) {
-            alert("Öğrenme yolu oluşturulamadı:\n" + err.message);
-        } finally {
-            btn.disabled = false;
-            btn.innerText = original;
+            modalBody.innerHTML = `<div style="color:#d94f4f;padding:16px;">Öğrenme yolu oluşturulamadı:<br>${esc(err.message)}</div>`;
         }
-    });
+    }
 
-    function renderLearningPath(plan) {
+    async function openLearningPath() {
+        modalTitle.innerText = "📚 Kişisel Öğrenme Yolun";
+        modalTitle.style.color = "#6d28d9";
+        modalDot.style.backgroundColor = "#8b5cf6";
+        modalBody.innerHTML = `<div style="text-align:center;padding:30px;color:var(--color-text-tertiary);">Yükleniyor...</div>`;
+        modal.classList.add('show');
+        try {
+            const res = await fetch(`${API_BASE}/api/learning-path/latest`, { headers: authHeaders() });
+            if (res.ok) {
+                const saved = await res.json();
+                if (saved && saved.exists && saved.plan) {
+                    renderLearningPath(saved);
+                    return;
+                }
+            }
+        } catch (_) { /* giriş yoksa veya ağ hatasıysa yeni üret */ }
+        await generateNewLearningPath();
+    }
+
+    document.getElementById('pathBtn').addEventListener('click', openLearningPath);
+    const navLp = document.getElementById('nav-ogrenme-yolu');
+    if (navLp) navLp.addEventListener('click', openLearningPath);
+
+    function renderLearningPath(data) {
+        const plan = data && data.plan ? data.plan : data;
         if (!plan || !Array.isArray(plan.haftalar)) {
             alert("Geçersiz öğrenme yolu yanıtı.");
             return;
         }
+        const pathId = data && data.id ? data.id : null;
+        const completedSet = new Set(Array.isArray(data && data.completed) ? data.completed : []);
+        const createdAt = (data && data.created_at) || "";
         const colors = { matematik: "#1D9E75", fizik: "#378ADD", kimya: "#D85A30" };
+
+        let totalTasks = 0;
         const haftalarHtml = plan.haftalar.map(h => {
-            const gorevlerHtml = ["matematik","fizik","kimya"].map(ders => {
+            const gorevlerHtml = ["matematik", "fizik", "kimya"].map(ders => {
                 const items = (h.gorevler && h.gorevler[ders]) || [];
                 if (!items.length) return "";
+                const rows = items.map((t, idx) => {
+                    totalTasks += 1;
+                    const key = `${h.hafta}:${ders}:${idx}`;
+                    const done = completedSet.has(key);
+                    return `
+                        <label style="display:flex;align-items:flex-start;gap:8px;margin-bottom:6px;cursor:pointer;font-size:12.5px;line-height:1.5;color:var(--color-text-primary);">
+                            <input type="checkbox" class="lp-task-cb" data-key="${esc(key)}" ${done ? "checked" : ""}
+                                   style="margin-top:3px;accent-color:${colors[ders]};cursor:pointer;flex-shrink:0;">
+                            <span class="lp-task-txt" style="${done ? 'text-decoration:line-through;opacity:0.55;' : ''}">${esc(t)}</span>
+                        </label>`;
+                }).join("");
                 return `
                     <div style="margin-top:10px;">
                         <div style="font-size:12px;font-weight:600;color:${colors[ders]};text-transform:capitalize;margin-bottom:6px;">${ders}</div>
-                        ${items.map(t => `<div class="aitem"><div class="adot" style="background:${colors[ders]};"></div><div class="atext">${t}</div></div>`).join("")}
+                        ${rows}
                     </div>`;
             }).join("");
             return `
-                <div style="border:1px solid rgba(0,0,0,0.1);border-radius:10px;padding:14px;margin-bottom:14px;background:var(--color-background-primary);">
+                <div style="border:1px solid var(--color-border-tertiary);border-radius:10px;padding:14px;margin-bottom:14px;background:var(--color-background-primary);">
                     <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-                        <div style="width:28px;height:28px;border-radius:8px;background:#ede9fe;color:#6d28d9;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;">${h.hafta}</div>
+                        <div style="width:28px;height:28px;border-radius:8px;background:var(--acc-purple-bg);color:var(--acc-purple-fg);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;">${h.hafta}</div>
                         <div style="flex:1;">
-                            <div style="font-size:14px;font-weight:600;color:var(--color-text-primary);">Hafta ${h.hafta}</div>
-                            <div style="font-size:12px;color:var(--color-text-secondary);">${h.odak || ""}</div>
+                            <div style="font-size:14px;font-weight:600;color:var(--color-text-primary);">Hafta ${esc(h.hafta)}</div>
+                            <div style="font-size:12px;color:var(--color-text-secondary);">${esc(h.odak || "")}</div>
                         </div>
                     </div>
                     ${gorevlerHtml}
-                    ${h.motivasyon ? `<div style="margin-top:12px;padding:10px;background:var(--color-background-secondary);border-radius:8px;font-size:12px;color:var(--color-text-secondary);font-style:italic;">💡 ${h.motivasyon}</div>` : ""}
+                    ${h.motivasyon ? `<div style="margin-top:12px;padding:10px;background:var(--color-background-secondary);border-radius:8px;font-size:12px;color:var(--color-text-secondary);font-style:italic;">💡 ${esc(h.motivasyon)}</div>` : ""}
                 </div>`;
         }).join("");
+
+        const pct = totalTasks ? Math.round((completedSet.size / totalTasks) * 100) : 0;
 
         modalTitle.innerText = "📚 Kişisel Öğrenme Yolun";
         modalTitle.style.color = "#6d28d9";
         modalDot.style.backgroundColor = "#8b5cf6";
         modalBody.innerHTML = `
+            <div style="background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                    <span id="lp-progress-lbl" style="font-size:12px;font-weight:700;color:var(--acc-purple-fg);">İlerleme: %${pct} (${completedSet.size}/${totalTasks} görev)</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        ${createdAt ? `<span style="font-size:10.5px;color:var(--color-text-tertiary);">${createdAt}</span>` : ""}
+                        <button id="lpRegenBtn" type="button" style="padding:4px 10px;border-radius:6px;border:1px solid var(--acc-purple-bd);background:var(--acc-purple-bg);color:var(--acc-purple-fg);font-size:11px;font-weight:600;cursor:pointer;">🔄 Yeni Plan Oluştur</button>
+                    </div>
+                </div>
+                <div style="height:8px;border-radius:999px;background:var(--color-border-tertiary);overflow:hidden;">
+                    <div id="lp-progress-bar" style="height:100%;width:${pct}%;background:#7C3AED;transition:width .2s ease;"></div>
+                </div>
+            </div>
             <div id="learningPathContent">
-                ${plan.ozet ? `<div style="padding:12px;background:#f3e8ff;border:1px solid #d8b4fe;border-radius:10px;margin-bottom:14px;font-size:13px;color:#6d28d9;line-height:1.5;">${plan.ozet}</div>` : ""}
-                ${plan.haftalikToplamSaat ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-bottom:14px;">Haftalık toplam çalışma: <b>${plan.haftalikToplamSaat} saat</b></div>` : ""}
+                ${plan.ozet ? `<div style="padding:12px;background:var(--acc-purple-bg);border:1px solid var(--acc-purple-bd);border-radius:10px;margin-bottom:12px;font-size:12.5px;color:var(--acc-purple-fg);line-height:1.5;">${esc(plan.ozet)}</div>` : ""}
+                ${plan.haftalikToplamSaat ? `<div style="font-size:12px;color:var(--color-text-secondary);margin-bottom:12px;">Haftalık toplam çalışma: <b>${esc(plan.haftalikToplamSaat)} saat</b></div>` : ""}
                 ${haftalarHtml}
             </div>
             <button id="learningPathPdfBtn" style="margin-top:8px;width:100%;background:#6d28d9;color:#fff;border:none;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;">📄 PDF İndir</button>
         `;
         modal.classList.add('show');
+
+        const syncProgress = async () => {
+            const doneCount = completedSet.size;
+            const pNow = totalTasks ? Math.round((doneCount / totalTasks) * 100) : 0;
+            const lbl = document.getElementById('lp-progress-lbl');
+            const bar = document.getElementById('lp-progress-bar');
+            if (lbl) lbl.textContent = `İlerleme: %${pNow} (${doneCount}/${totalTasks} görev)`;
+            if (bar) bar.style.width = `${pNow}%`;
+            if (!pathId) return;
+            try {
+                await fetch(`${API_BASE}/api/learning-path/${pathId}/progress`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json", ...authHeaders() },
+                    body: JSON.stringify({ completed: Array.from(completedSet) }),
+                });
+            } catch (_) { /* sessiz geç */ }
+        };
+
+        modalBody.querySelectorAll('.lp-task-cb').forEach(cb => {
+            cb.addEventListener('change', () => {
+                const key = cb.getAttribute('data-key');
+                const txt = cb.parentElement.querySelector('.lp-task-txt');
+                if (cb.checked) {
+                    completedSet.add(key);
+                    if (txt) { txt.style.textDecoration = 'line-through'; txt.style.opacity = '0.55'; }
+                } else {
+                    completedSet.delete(key);
+                    if (txt) { txt.style.textDecoration = 'none'; txt.style.opacity = '1'; }
+                }
+                syncProgress();
+            });
+        });
+
+        const regenBtn = document.getElementById('lpRegenBtn');
+        if (regenBtn) regenBtn.addEventListener('click', generateNewLearningPath);
 
         const lpPdfBtn = document.getElementById('learningPathPdfBtn');
         lpPdfBtn.addEventListener('click', () => {
@@ -923,6 +1072,63 @@
             });
         });
     }
+
+    // ── MODEL KARTI (Şeffaflık Penceresi) ─────────────────────────────────
+    async function openModelCardModal() {
+        modalTitle.innerText = "🧠 Modeller Nasıl Çalışıyor?";
+        modalTitle.style.color = "#0284c7";
+        modalDot.style.backgroundColor = "#0EA5E9";
+        modalBody.innerHTML = `<div style="text-align:center;padding:30px;color:var(--color-text-tertiary);">Model metrikleri yükleniyor...</div>`;
+        modal.classList.add('show');
+
+        try {
+            const res = await fetch(`${API_BASE}/api/model-card`);
+            if (!res.ok) throw new Error("Model kartı alınamadı.");
+            const data = await res.json();
+
+            const ds = data.dataset || {};
+            const modelCards = (data.models || []).map(m => {
+                const metricPills = Object.entries(m.metrics || {}).map(([k, v]) => `
+                    <div style="background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);border-radius:7px;padding:6px 8px;">
+                        <div style="font-size:10px;color:var(--color-text-tertiary);">${k}</div>
+                        <div style="font-size:12px;font-weight:700;color:var(--color-text-primary);">${v}</div>
+                    </div>`).join("");
+
+                const profilesHtml = Array.isArray(m.profiles) && m.profiles.length ? `
+                    <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
+                        ${m.profiles.map(p => `
+                            <div style="font-size:11px;padding:5px 8px;border-radius:6px;background:var(--color-background-secondary);color:var(--color-text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                <b>${p.name} (%${Math.round(p.share * 100)})</b>
+                                <span>Ort ${p.center.avg_score} · Std ${p.center.score_std} · ${p.center.study_hours}s çalış · ${p.center.sleep_hours}s uyku</span>
+                            </div>`).join("")}
+                    </div>` : "";
+
+                return `
+                    <div style="border:1px solid var(--color-border-tertiary);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--color-background-primary);">
+                        <div style="font-size:13px;font-weight:700;color:var(--color-text-primary);margin-bottom:2px;">${m.title}</div>
+                        <div style="font-size:11px;color:#0284c7;font-weight:600;margin-bottom:6px;">${m.algorithm}</div>
+                        <div style="font-size:12px;line-height:1.5;color:var(--color-text-secondary);margin-bottom:8px;">${m.purpose}</div>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;">${metricPills}</div>
+                        ${profilesHtml}
+                        ${m.guardrail ? `<div style="margin-top:8px;font-size:11px;line-height:1.5;color:var(--color-text-tertiary);border-top:1px dashed var(--color-border-tertiary);padding-top:6px;">🛡️ ${m.guardrail}</div>` : ""}
+                    </div>`;
+            }).join("");
+
+            modalBody.innerHTML = `
+                <div style="background:var(--acc-blue-bg);border:1px solid var(--acc-blue-bd);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:11.5px;line-height:1.55;color:var(--acc-blue-fg);">
+                    <div style="font-weight:700;margin-bottom:3px;">📂 Eğitim Verisi: ${ds.name || ''} (${ds.rows || 0} kayıt · Salt okunur ✓)</div>
+                    <div>${ds.privacy_note || ''}</div>
+                </div>
+                ${modelCards}`;
+        } catch (err) {
+            modalBody.innerHTML = `<div style="color:#d94f4f;padding:16px;">${err.message}</div>`;
+        }
+    }
+
+    const navModelCard = document.getElementById('nav-model-karti');
+    if (navModelCard) navModelCard.addEventListener('click', openModelCardModal);
+    const btnModelCard = document.getElementById('modelCardBtn');
+    if (btnModelCard) btnModelCard.addEventListener('click', openModelCardModal);
 
     document.getElementById('pdfBtn').addEventListener('click', () => {
         const btn = document.getElementById('pdfBtn');
@@ -1111,14 +1317,14 @@
             ${dersKonfig.map(d => `
             <div style="border:1px solid ${d.border};border-radius:10px;margin-bottom:12px;overflow:hidden;">
                 <div style="background:${d.bg};padding:10px 14px;font-size:13px;font-weight:600;color:${d.renk};display:flex;justify-content:space-between;">
-                    <span>${d.baslik || ''}</span>
-                    <span style="font-weight:400;font-size:12px;">${d.trend || ''}</span>
+                    <span>${esc(d.baslik || '')}</span>
+                    <span style="font-weight:400;font-size:12px;">${esc(d.trend || '')}</span>
                 </div>
                 <div style="padding:10px 14px;">
                     ${(d.tavsiyeler || []).map(t => `
                     <div style="display:flex;gap:8px;margin-bottom:8px;font-size:12px;line-height:1.5;color:var(--color-text-primary);">
                         <div style="width:6px;height:6px;border-radius:50%;background:${d.renk};flex-shrink:0;margin-top:5px;"></div>
-                        <div>${t}</div>
+                        <div>${esc(t)}</div>
                     </div>`).join('')}
                 </div>
             </div>`).join('')}
@@ -1325,9 +1531,9 @@
                             style="margin-top:3px;width:16px;height:16px;cursor:pointer;accent-color:#F59E0B;"
                             onchange="toggleGoal(${g.id}, this.checked)"/>
                         <div style="flex:1;">
-                            <div style="font-size:13px;font-weight:500;color:var(--color-text-primary);${g.tamamlandi ? 'text-decoration:line-through;color:var(--color-text-tertiary);' : ''}">${g.baslik}</div>
-                            ${g.aciklama ? `<div style="font-size:12px;color:var(--color-text-tertiary);margin-top:2px;">${g.aciklama}</div>` : ''}
-                            <div style="font-size:11px;color:#bbb;margin-top:2px;">${g.tarih}</div>
+                            <div style="font-size:13px;font-weight:500;color:var(--color-text-primary);${g.tamamlandi ? 'text-decoration:line-through;color:var(--color-text-tertiary);' : ''}">${esc(g.baslik)}</div>
+                            ${g.aciklama ? `<div style="font-size:12px;color:var(--color-text-tertiary);margin-top:2px;">${esc(g.aciklama)}</div>` : ''}
+                            <div style="font-size:11px;color:#bbb;margin-top:2px;">${esc(g.tarih)}</div>
                         </div>
                         <button onclick="deleteGoal(${g.id})" style="background:none;border:none;color:#ccc;cursor:pointer;font-size:16px;padding:0 4px;" title="Sil">🗑</button>
                     </div>`).join('')}

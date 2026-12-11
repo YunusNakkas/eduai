@@ -29,12 +29,14 @@ from .auth import ALGORITHM, SECRET_KEY, get_current_user, reject_demo, router a
 from .email_sender import EmailConfigError, EmailSendError, send_report_email
 from .llm import LLMError, groq_generate
 from .logger import logger
-from .cross_subject import cross_subject_paragraph, diagnose_subjects
+from .cross_subject import cross_subject_paragraph, diagnose_subjects, ensure_cross_subject_model
 from .database import get_db, init_db
+from .exam_analysis import analyze_exams, exam_context_paragraph
 from .gap_analysis import analyze_gap, gap_context_paragraph
+from .habit_model import CSV_PATH as HABIT_CSV_PATH, SLEEP_MAX, SLEEP_MIN, ensure_habit_model
 from .history_model import analyze_history, history_context_paragraph, records_from_orm
-from .ml_context import ensure_sklearn_model, ml_context_paragraph# type: ignore
-from .models import Analysis, Goal, User
+from .ml_context import ensure_sklearn_model, load_model_bundle, ml_context_paragraph# type: ignore
+from .models import Analysis, Goal, LearningPath, User
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _BACKEND_DIR = Path(__file__).resolve().parent
@@ -406,11 +408,20 @@ def analyze(
         except Exception as e:
             logger.warning("Kişisel trend analizi atlandı: %s", e)
 
+    # Sınav içi gidişat (1.→2. sınav) ve sözlü–yazılı farkı analizi
+    exam_analysis = None
+    try:
+        exam_analysis = analyze_exams(body.notlar.mat, body.notlar.fiz, body.notlar.kim)
+    except Exception as e:
+        logger.warning("Sınav içi analiz atlandı: %s", e)
+
     extra_blocks = [ml_extra]
     if gap:
         extra_blocks.append(gap_context_paragraph(gap))
     if cross_subject:
         extra_blocks.append(cross_subject_paragraph(cross_subject))
+    if exam_analysis:
+        extra_blocks.append(exam_context_paragraph(exam_analysis))
     hist_para = history_context_paragraph(history_trend)
     if hist_para:
         extra_blocks.append(hist_para)
@@ -456,12 +467,53 @@ def analyze(
         "sklearn": sk_meta,
         "gap": gap,
         "cross_subject": cross_subject,
+        "exam_analysis": exam_analysis,
         "history_trend": history_trend,
     }
 
 
+def _count_plan_tasks(plan: dict) -> int:
+    total = 0
+    for h in (plan.get("haftalar") or []):
+        g = h.get("gorevler") or {}
+        for ders in ("matematik", "fizik", "kimya"):
+            items = g.get(ders) or []
+            if isinstance(items, list):
+                total += len(items)
+    return total
+
+
+def _serialize_learning_path(lp: LearningPath) -> dict:
+    plan = json.loads(lp.plan_json)
+    try:
+        completed = json.loads(lp.completed_json or "[]")
+        if not isinstance(completed, list):
+            completed = []
+    except (json.JSONDecodeError, TypeError):
+        completed = []
+    total = _count_plan_tasks(plan)
+    return {
+        "exists": True,
+        "saved": True,
+        "id": lp.id,
+        "plan": plan,
+        "completed": completed,
+        "completed_count": len(completed),
+        "total_count": total,
+        "created_at": lp.created_at.strftime("%d.%m.%Y %H:%M") if lp.created_at else "",
+    }
+
+
+class LearningPathProgress(BaseModel):
+    completed: list[str] = Field(default_factory=list, max_length=200)
+
+
 @app.post("/api/learning-path")
-def learning_path(body: AnalyzeRequest):
+def learning_path(
+    body: AnalyzeRequest,
+    user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
     ortalamalar = {
         "mat": _avg(body.notlar.mat),
         "fiz": _avg(body.notlar.fiz),
@@ -501,7 +553,163 @@ Sadece aşağıdaki JSON formatını döndür, başka hiçbir şey yazma:
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=502, detail="Model yanıtı JSON olarak çözülemedi; tekrar deneyin.") from e
 
-    return {"plan": plan}
+    if user is not None:
+        try:
+            lp = LearningPath(
+                user_id=user.id,
+                plan_json=json.dumps(plan, ensure_ascii=False),
+                completed_json="[]",
+            )
+            db.add(lp)
+            db.commit()
+            db.refresh(lp)
+            return _serialize_learning_path(lp)
+        except Exception:
+            db.rollback()
+
+    return {
+        "exists": True,
+        "saved": False,
+        "id": None,
+        "plan": plan,
+        "completed": [],
+        "completed_count": 0,
+        "total_count": _count_plan_tasks(plan),
+        "created_at": "",
+    }
+
+
+@app.get("/api/learning-path/latest")
+def get_latest_learning_path(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lp = (
+        db.query(LearningPath)
+        .filter(LearningPath.user_id == user.id)
+        .order_by(LearningPath.id.desc())
+        .first()
+    )
+    if not lp:
+        return {"exists": False, "plan": None, "completed": [], "completed_count": 0, "total_count": 0}
+    return _serialize_learning_path(lp)
+
+
+@app.patch("/api/learning-path/{path_id}/progress")
+def update_learning_path_progress(
+    path_id: int,
+    body: LearningPathProgress,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lp = (
+        db.query(LearningPath)
+        .filter(LearningPath.id == path_id, LearningPath.user_id == user.id)
+        .first()
+    )
+    if not lp:
+        raise HTTPException(status_code=404, detail="Öğrenme yolu bulunamadı")
+    clean_keys = sorted({str(k).strip() for k in body.completed if isinstance(k, str) and str(k).strip()})
+    lp.completed_json = json.dumps(clean_keys, ensure_ascii=False)
+    db.commit()
+    db.refresh(lp)
+    return _serialize_learning_path(lp)
+
+
+@app.get("/api/model-card")
+def model_card():
+    """Arka planda çalışan tüm ML/istatistik modellerinin şeffaflık kartı (canlı metriklerle)."""
+    ensure_sklearn_model(PROJECT_ROOT)
+    km = load_model_bundle(PROJECT_ROOT) or {}
+    hb = ensure_habit_model(PROJECT_ROOT)
+    cs = ensure_cross_subject_model(PROJECT_ROOT)
+
+    csv_file = PROJECT_ROOT / HABIT_CSV_PATH
+    row_count = 0
+    if csv_file.is_file():
+        with csv_file.open("r", encoding="utf-8") as f:
+            row_count = max(sum(1 for _ in f) - 1, 0)
+
+    return {
+        "dataset": {
+            "name": HABIT_CSV_PATH,
+            "rows": row_count,
+            "read_only": True,
+            "privacy_note": (
+                "Kullanıcı girdileri eğitim CSV'sine asla yazılmaz (veri zehirlenmesini önlemek için). "
+                "Giriş yapmış kullanıcıların kendi geçmişi yalnızca veritabanında saklanır."
+            ),
+        },
+        "models": [
+            {
+                "id": "habit_regression",
+                "title": "Alışkanlık Regresyonu + Koşullu Kantil Bandı",
+                "algorithm": "LinearRegression(positive=True) + QuantileRegressor(%25 / %75)",
+                "purpose": "Notları kullanmadan yalnızca çalışma/uyku saatinden beklenen not ortalamasını ve belirsizlik aralığını tahmin eder (sıfır veri sızıntısı).",
+                "metrics": {
+                    "5-fold CV R²": round(hb["cv_r2"], 3),
+                    "5-fold CV MAE": f"{hb['cv_mae']:.2f} puan (baseline {hb['baseline_mae']:.2f})",
+                    "CV %25–%75 Kapsama": f"%{hb['cv_iqr_coverage'] * 100:.1f}",
+                    "+1 saat çalışma etkisi": f"+{hb['effects']['study_hours']:.2f} puan",
+                    "+1 saat uyku etkisi": f"{hb['effects']['sleep_hours']:.2f} puan (kısıtlı)",
+                },
+                "guardrail": (
+                    f"Veride uyku ile not arasında ters korelasyon (karıştırıcı etki) olduğu için "
+                    f"positive=True kısıtı uyku katsayısını 0'a çeker; uyku tavsiyesi veriden değil "
+                    f"{SLEEP_MIN:g}–{SLEEP_MAX:g} saat sağlık kılavuzundan gelir."
+                ),
+            },
+            {
+                "id": "profile_clusters",
+                "title": "Öğrenci Profil Kümeleri (4D KMeans)",
+                "algorithm": "StandardScaler + KMeans(k=4, denetimsiz)",
+                "purpose": "Öğrenciyi 4 dengeli boyutta (not ortalaması, dersler arası std, çalışma, uyku) benzer koçluk profillerine yerleştirir.",
+                "metrics": {
+                    "Küme sayısı (k)": km.get("n_clusters", 4),
+                    "Silhouette skoru": round(km.get("silhouette", 0.0), 3),
+                    "Özellik uzayı": "avg_score · score_std · study_hours · sleep_hours",
+                },
+                "profiles": km.get("profiles", []),
+                "guardrail": (
+                    "Silhouette ~0.21 verideki doğal küme yapısının yumuşak olduğunu gösterir; "
+                    "kümeler kesin etiket değil, koçluk karşılaştırması için referans profillerdir."
+                ),
+            },
+            {
+                "id": "cross_subject",
+                "title": "Çapraz Ders Teşhisi",
+                "algorithm": "3× LinearRegression (her ders diğer iki dersten tahmin edilir)",
+                "purpose": "Genel seviye düşüklüğü ile tek bir dersteki izole konu/temel eksiğini birbirinden ayırır.",
+                "metrics": {
+                    f"{m['label']} (CV R² / MAE)": f"R² {m['cv_r2']:.3f} · MAE {m['cv_mae']:.2f}"
+                    for m in cs["models"].values()
+                },
+                "guardrail": "Her ders yalnızca diğer iki dersten tahmin edilir; kendi notu girdiye girmez.",
+            },
+            {
+                "id": "exam_analysis",
+                "title": "Sınav İçi Gidişat & Sözlü Analizi",
+                "algorithm": "Deterministik fark analizi (1. Sınav → 2. Sınav & Sözlü vs Yazılı)",
+                "purpose": "Aynı ortalamaya sahip yükselen ve düşen sınav eğilimlerini ve yazılı–sözlü kopukluklarını yakalar.",
+                "metrics": {
+                    "Sınav değişim eşiği": "±8 puan",
+                    "Sözlü–yazılı fark eşiği": "±12 puan",
+                },
+                "guardrail": "Ekstra form alanı gerektirmez; doğrudan girilen 3 nottan hesaplanır.",
+            },
+            {
+                "id": "history_trend",
+                "title": "Kişisel Geçmiş & Trend Modeli",
+                "algorithm": "Üstel zaman ağırlıklı doğrusal regresyon (kullanıcı geçmişi)",
+                "purpose": "Öğrencinin kendi kayıtlarından ders bazlı ivme, sonraki analiz projeksiyonu, hedef eşiği ve plato/düşüş uyarıları üretir.",
+                "metrics": {
+                    "Minimum kayıt": "3 analiz (3'ten azsa tahmin üretmez)",
+                    "Ağırlıklandırma": "Yeni analizlere üstel ağırlık (decay=0.35)",
+                },
+                "guardrail": "Yetersiz veride uydurma trend göstermez; kişisel korelasyon yalnızca ≥4 kayıtta ve sağlıklı yönde raporlanır.",
+            },
+        ],
+    }
 
 
 @app.get("/api/analytics")

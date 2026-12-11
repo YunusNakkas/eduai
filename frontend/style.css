@@ -273,6 +273,35 @@ body,.shell,.sidebar,.rpanel,.scard,.acard,.dcard,.gcard,.modal-box,.modal-heade
   min-height: 0;
 }
 
+/* Koça Sor Sabit Yuvarlak Buton (Sağ Alt) */
+.coach-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, #10B981, #047857);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(4, 120, 87, 0.35);
+  z-index: 950;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.coach-fab:hover {
+  transform: translateY(-2px) scale(1.06);
+  box-shadow: 0 12px 28px rgba(4, 120, 87, 0.45);
+}
+
+.coach-fab:active {
+  transform: scale(0.96);
+}
+
 /* ── MOBİL UYUMLULUK ────────────────────────────────── */
 /* Yatay (landscape) ve kısa ekranlar: sidebar dikey düzende kalır ama yükseklik
    az olduğundan içerik sığmaz. Kaydırmayı garantile ve profil kısmının (sfooter)

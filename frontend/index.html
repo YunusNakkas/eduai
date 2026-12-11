@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>EduAI - Yapay Zeka Koçu</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231D9E75'/><text x='16' y='23' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='white'>E</text></svg>"/>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <!-- Tema: boyamadan önce uygula (beyaz parlama olmasın) -->
 <script>try{if(localStorage.getItem('eduai_theme')==='dark')document.documentElement.classList.add('dark');}catch(e){}</script>
 </head >
@@ -294,6 +294,13 @@
   </div>
 </div>
 
+<!-- Koça Sor Sabit Yuvarlak Buton (Sağ Alt) -->
+<button id="coachFab" class="coach-fab" type="button" title="Koça Sor" aria-label="Koça Sor">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+  </svg>
+</button>
+
 <!-- Dinamik Popup/Modal Alanı -->
 <div id="aiModal" class="modal-overlay">
   <div class="modal-box">
@@ -317,6 +324,6 @@
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
 <script type="text/babel" src="js/react-island.jsx?v=2"></script>
-<script src="js/app.js?v=23"></script>
+<script src="js/app.js?v=25"></script>
 </body>
 </html>

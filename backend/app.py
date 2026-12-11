@@ -12,11 +12,11 @@ import os
 import re
 from pathlib import Path
 
-from typing import Optional
+from typing import Literal, Optional
 
 import google.generativeai as genai# type: ignore
 from dotenv import load_dotenv# type: ignore
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool# type: ignore
 from fastapi.middleware.cors import CORSMiddleware# type: ignore
 from fastapi.responses import FileResponse# type: ignore
@@ -30,6 +30,15 @@ from .email_sender import EmailConfigError, EmailSendError, send_report_email
 from .llm import LLMError, groq_generate
 from .logger import logger
 from .cross_subject import cross_subject_paragraph, diagnose_subjects, ensure_cross_subject_model
+from .coach import (
+    COACH_MAX_MESSAGES,
+    COACH_MAX_MSG_CHARS,
+    COACH_MAX_QUESTION_CHARS,
+    QUICK_QUESTIONS,
+    build_coach_prompt,
+    check_rate_limit,
+    parse_coach_reply,
+)
 from .database import get_db, init_db
 from .exam_analysis import analyze_exams, exam_context_paragraph
 from .gap_analysis import analyze_gap, gap_context_paragraph
@@ -614,6 +623,122 @@ def update_learning_path_progress(
     db.commit()
     db.refresh(lp)
     return _serialize_learning_path(lp)
+
+
+class CoachMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=COACH_MAX_MSG_CHARS)
+
+
+class CoachChatRequest(BaseModel):
+    notlar: NotlarIn
+    rutinler: RutinlerIn
+    messages: list[CoachMessage] = Field(..., min_length=1, max_length=COACH_MAX_MESSAGES)
+
+
+@app.post("/api/coach-chat")
+def coach_chat(
+    request: Request,
+    body: CoachChatRequest,
+    user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    """Öğrencinin analiz bağlamıyla çalışan, odaklı takip koçluk sohbeti."""
+    rate_key = f"user:{user.id}" if user is not None else f"ip:{request.client.host if request.client else 'local'}"
+    if not check_rate_limit(rate_key):
+        raise HTTPException(
+            status_code=429,
+            detail="Çok fazla soru gönderdin; lütfen bir dakika bekleyip tekrar dene.",
+        )
+
+    for ders, vals in (
+        ("mat", body.notlar.mat),
+        ("fiz", body.notlar.fiz),
+        ("kim", body.notlar.kim),
+    ):
+        for v in vals:
+            if v < 0 or v > 100:
+                raise HTTPException(status_code=400, detail=f"{ders} notları 0–100 aralığında olmalı")
+
+    last_msg = body.messages[-1]
+    if last_msg.role != "user" or not last_msg.content.strip():
+        raise HTTPException(status_code=400, detail="Son mesaj öğrenci sorusu olmalı.")
+    if len(last_msg.content.strip()) > COACH_MAX_QUESTION_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Soru en fazla {COACH_MAX_QUESTION_CHARS} karakter olabilir.",
+        )
+
+    ortalamalar = {
+        "mat": _avg(body.notlar.mat),
+        "fiz": _avg(body.notlar.fiz),
+        "kim": _avg(body.notlar.kim),
+    }
+    n, r, o = body.notlar, body.rutinler, ortalamalar
+    ctx_blocks = [
+        (
+            f"Notlar: Matematik {n.mat[0]}/{n.mat[1]}/{n.mat[2]} (ort {o['mat']}), "
+            f"Fizik {n.fiz[0]}/{n.fiz[1]}/{n.fiz[2]} (ort {o['fiz']}), "
+            f"Kimya {n.kim[0]}/{n.kim[1]}/{n.kim[2]} (ort {o['kim']}). "
+            f"Rutin: günde {r.calisma} saat çalışma, {r.uyku} saat uyku."
+        )
+    ]
+
+    try:
+        ensure_sklearn_model(PROJECT_ROOT)
+        ml_extra, _ = ml_context_paragraph(
+            PROJECT_ROOT, o["mat"], o["fiz"], o["kim"], r.calisma, r.uyku
+        )
+        if ml_extra:
+            ctx_blocks.append(ml_extra)
+    except Exception:
+        pass
+
+    try:
+        gap = analyze_gap(PROJECT_ROOT, o["mat"], o["fiz"], o["kim"], r.calisma, r.uyku)
+        ctx_blocks.append(gap_context_paragraph(gap))
+    except Exception:
+        pass
+
+    try:
+        cs = diagnose_subjects(PROJECT_ROOT, o["mat"], o["fiz"], o["kim"])
+        ctx_blocks.append(cross_subject_paragraph(cs))
+    except Exception:
+        pass
+
+    try:
+        ex = analyze_exams(n.mat, n.fiz, n.kim)
+        ctx_blocks.append(exam_context_paragraph(ex))
+    except Exception:
+        pass
+
+    if user is not None:
+        try:
+            past_rows = (
+                db.query(Analysis)
+                .filter(Analysis.user_id == user.id)
+                .order_by(Analysis.created_at.asc())
+                .all()
+            )
+            hist_records = records_from_orm(past_rows)
+            if hist_records:
+                hp = history_context_paragraph(analyze_history(hist_records))
+                if hp:
+                    ctx_blocks.append(hp)
+        except Exception:
+            pass
+
+    prompt = build_coach_prompt("\n".join(ctx_blocks), body.messages)
+    raw, model_name = _generate_raw(prompt)
+    reply = parse_coach_reply(raw)
+    if not reply:
+        raise HTTPException(status_code=502, detail="Koç boş yanıt döndü; lütfen tekrar dene.")
+
+    return {
+        "reply": reply,
+        "model": model_name,
+        "quick_questions": list(QUICK_QUESTIONS),
+    }
 
 
 @app.get("/api/model-card")

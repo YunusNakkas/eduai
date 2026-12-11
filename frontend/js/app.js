@@ -824,6 +824,7 @@
 
             alan.style.opacity = "1";
             alan.style.pointerEvents = "auto";
+            window._coachHistory = [];
             document.getElementById('whatIfBtn').style.display = (payload.gap && payload.gap.simulator) ? "block" : "none";
             document.getElementById('pdfBtn').style.display = "block";
             document.getElementById('pathBtn').style.display = "block";
@@ -876,6 +877,142 @@
     document.getElementById('whatIfBtn').addEventListener('click', () => {
         openWhatIfModal(window._lastGap);
     });
+
+    // ── KOÇA SOR (Bağlamlı Takip Sohbeti) ─────────────────────────────────
+    window._coachHistory = [];
+    const COACH_QUICK_QUESTIONS = [
+        "En zayıf dersim için bu hafta tam olarak ne çalışayım?",
+        "Hafta içi 2 saat, hafta sonu 5 saat çalışsam nasıl böleyim?",
+        "Yazılı–sözlü farkımı ve sınav kaygımı nasıl kapatırım?",
+    ];
+
+    function openCoachModal() {
+        modalTitle.innerText = "💬 Koça Sor";
+        modalTitle.style.color = "#047857";
+        modalDot.style.backgroundColor = "#10B981";
+        modalBody.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--acc-green-bg);border:1px solid var(--acc-green-bd);border-radius:8px;padding:8px 10px;font-size:11.5px;color:var(--acc-green-fg);">
+                <span>🧠 Koç notlarını, fark analizini, çapraz ders teşhisini ve sınav gidişatını biliyor.</span>
+                <button id="coachClearBtn" type="button" style="display:none;background:none;border:none;color:var(--acc-green-fg);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;">🗑️ Temizle</button>
+              </div>
+              <div id="coach-messages" style="display:flex;flex-direction:column;gap:8px;min-height:180px;max-height:320px;overflow-y:auto;padding:4px 2px;"></div>
+              <div style="display:flex;gap:8px;align-items:center;border-top:1px solid var(--color-border-tertiary);padding-top:10px;">
+                <input id="coach-input" type="text" maxlength="600" placeholder="Koçuna bir soru sor..."
+                       style="flex:1;border:1px solid var(--color-border-secondary);border-radius:8px;padding:9px 11px;font-size:12.5px;outline:none;background:var(--color-background-primary);color:var(--color-text-primary);"/>
+                <button id="coach-send" type="button"
+                        style="background:#047857;color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;">Gönder</button>
+              </div>
+            </div>`;
+        modal.classList.add('show');
+
+        const msgBox = document.getElementById('coach-messages');
+        const inputEl = document.getElementById('coach-input');
+        const sendBtn = document.getElementById('coach-send');
+        const clearBtn = document.getElementById('coachClearBtn');
+        let sending = false;
+
+        function renderMessages(showTyping = false) {
+            clearBtn.style.display = window._coachHistory.length ? 'inline-block' : 'none';
+            if (!window._coachHistory.length && !showTyping) {
+                msgBox.innerHTML = `
+                    <div style="font-size:11.5px;color:var(--color-text-tertiary);margin-bottom:4px;">Hızlı başlangıç soruları:</div>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      ${COACH_QUICK_QUESTIONS.map(q => `
+                        <button type="button" class="coach-quick" data-q="${esc(q)}"
+                                style="text-align:left;padding:8px 11px;border-radius:8px;border:1px solid var(--color-border-tertiary);background:var(--color-background-secondary);color:var(--color-text-primary);font-size:12px;cursor:pointer;line-height:1.4;">
+                          💬 ${esc(q)}
+                        </button>`).join('')}
+                    </div>`;
+                msgBox.querySelectorAll('.coach-quick').forEach(b => {
+                    b.addEventListener('click', () => sendQuestion(b.getAttribute('data-q')));
+                });
+                return;
+            }
+
+            const bubbles = window._coachHistory.map(m => {
+                const isUser = m.role === 'user';
+                const formatted = esc(m.content).replace(/\n/g, '<br>');
+                return `
+                    <div style="display:flex;justify-content:${isUser ? 'flex-end' : 'flex-start'};">
+                      <div style="max-width:85%;padding:9px 12px;border-radius:10px;font-size:12.5px;line-height:1.55;
+                                  ${isUser
+                                    ? 'background:#047857;color:#fff;border-bottom-right-radius:3px;'
+                                    : 'background:var(--color-background-secondary);color:var(--color-text-primary);border:1px solid var(--color-border-tertiary);border-bottom-left-radius:3px;'}">
+                        ${formatted}
+                      </div>
+                    </div>`;
+            });
+            if (showTyping) {
+                bubbles.push(`
+                    <div style="display:flex;justify-content:flex-start;">
+                      <div style="padding:8px 12px;border-radius:10px;font-size:12px;color:var(--color-text-tertiary);background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);">
+                        Koç düşünüyor...
+                      </div>
+                    </div>`);
+            }
+            msgBox.innerHTML = bubbles.join('');
+            msgBox.scrollTop = msgBox.scrollHeight;
+        }
+
+        async function sendQuestion(rawText) {
+            const text = (rawText || '').trim();
+            if (!text || sending) return;
+            if (window._coachHistory.length >= 16) {
+                alert("Bu oturumda 8 soru sınırına ulaştın. Devam etmek için sohbeti temizleyebilirsin.");
+                return;
+            }
+            sending = true;
+            sendBtn.disabled = true;
+            inputEl.disabled = true;
+            inputEl.value = '';
+            window._coachHistory.push({ role: 'user', content: text });
+            renderMessages(true);
+
+            try {
+                const form = _currentFormInput();
+                const res = await fetch(`${API_BASE}/api/coach-chat`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...authHeaders() },
+                    body: JSON.stringify({
+                        notlar: form.notlar,
+                        rutinler: form.rutinler,
+                        messages: window._coachHistory,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `Sunucu hatası (${res.status})`);
+                window._coachHistory.push({ role: 'assistant', content: data.reply || '' });
+            } catch (err) {
+                window._coachHistory.push({ role: 'assistant', content: `⚠️ Yanıt alınamadı: ${err.message}` });
+            } finally {
+                sending = false;
+                sendBtn.disabled = false;
+                inputEl.disabled = false;
+                renderMessages(false);
+                inputEl.focus();
+            }
+        }
+
+        sendBtn.addEventListener('click', () => sendQuestion(inputEl.value));
+        inputEl.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendQuestion(inputEl.value);
+            }
+        });
+        clearBtn.addEventListener('click', () => {
+            window._coachHistory = [];
+            renderMessages(false);
+            inputEl.focus();
+        });
+
+        renderMessages(false);
+        inputEl.focus();
+    }
+
+    const coachFabEl = document.getElementById('coachFab');
+    if (coachFabEl) coachFabEl.addEventListener('click', openCoachModal);
 
     function _currentFormInput() {
         if (window._lastInput) return window._lastInput;
